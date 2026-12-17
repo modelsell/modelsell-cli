@@ -1,8 +1,8 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-const booleans = new Set(['json', 'help', 'stream', 'no-wait', 'dry-run', 'all', 'key-stdin', 'multipart', 'force', 'compact']);
-const values = new Set(['base-url', 'endpoint', 'input-file', 'input', 'prompt', 'output', 'download', 'timeout', 'poll-interval', 'type', 'method', 'path', 'fetch-path', 'header', 'file', 'target', 'limit', 'default-model']);
+const booleans = new Set(['json', 'help', 'stream', 'no-wait', 'dry-run', 'all', 'key-stdin', 'multipart', 'force', 'compact', 'install', 'read-only']);
+const values = new Set(['base-url', 'endpoint', 'input-file', 'input', 'prompt', 'output', 'download', 'timeout', 'poll-interval', 'type', 'method', 'path', 'fetch-path', 'header', 'file', 'target', 'limit', 'default-model', 'priority', 'modality', 'budget-usd', 'input-tokens', 'output-tokens', 'quantity']);
 const repeat = new Set(['input', 'header', 'file']);
 const short = { h: 'help', p: 'prompt', i: 'input', o: 'output', H: 'header' };
 export function parseArgs(args) {
@@ -79,7 +79,7 @@ export async function localFile(filename, cwd) {
   return { bytes: await readFile(file), name: path.basename(file), mime: mimes[path.extname(file).toLowerCase()] || 'application/octet-stream' };
 }
 
-export async function encodeBody(body, flags, cwd) {
+export async function encodeBody(body, flags, cwd, { expandFiles = true } = {}) {
   if (flags.multipart || flags.file?.length) {
     const form = new FormData();
     for (const [key, value] of Object.entries(body)) form.append(key, object(value) || Array.isArray(value) ? JSON.stringify(value) : String(value));
@@ -91,6 +91,8 @@ export async function encodeBody(body, flags, cwd) {
     }
     return form;
   }
+  // Agent-supplied prompts and JSON stay literal. MCP uploads use the files field.
+  if (!expandFiles) return JSON.stringify(body);
   // Only explicit @ markers read files; strings without @ pass through unchanged.
   async function visit(value) {
     if (typeof value === 'string' && value.startsWith('@@')) return value.slice(1);

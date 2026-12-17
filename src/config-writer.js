@@ -1,4 +1,5 @@
-import { access, copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { access, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import TOML from '@iarna/toml';
 import { recommendModels, routeOf } from './agent-models.js';
@@ -8,7 +9,9 @@ export const DEFAULT_BASE_URL = 'https://www.modelsell.com';
 export const DEFAULT_TARGETS = ['codex', 'claude', 'gemini', 'openclaw', 'opencode', 'qwen', 'crush', 'droid', 'kimi', 'workbuddy', 'codebuddy'];
 
 export function getDefaultModel(target, recommendations = recommendModels()) {
-  return { claude: recommendations.claude, gemini: recommendations.gemini, qwen: recommendations.qwen, kimi: recommendations.kimi }[target] ?? recommendations.codex;
+  const specific = { codex: recommendations.codex, claude: recommendations.claude, gemini: recommendations.gemini, qwen: recommendations.qwen, kimi: recommendations.kimi };
+  if (Object.hasOwn(specific, target)) return specific[target];
+  return recommendations.source === 'catalog' ? recommendations.chat : recommendations.codex;
 }
 
 export async function applyConfiguration(options) {
@@ -49,6 +52,7 @@ function normalizeOptions(options) {
     recommendations: options.recommendations ?? recommendModels(),
     authCommand: options.authCommand ?? defaultAuthCommand(),
     configDir: options.configDir ?? configDir({ ...(options.env ?? {}), HOME: homeDir, USERPROFILE: homeDir }),
+    env: options.env,
     xdgConfigHome: options.env?.XDG_CONFIG_HOME || path.join(homeDir, '.config')
   };
 }
@@ -66,7 +70,7 @@ function defaultAuthCommand() {
 }
 
 async function configureCodex(options) {
-  const filePath = path.join(options.homeDir, '.codex', 'config.toml');
+  const filePath = path.join(options.env?.CODEX_HOME || path.join(options.homeDir, '.codex'), 'config.toml');
   const credentialsPath = path.join(options.configDir, 'credentials.json');
   await mkdir(path.dirname(filePath), { recursive: true });
   await backupIfExists(filePath);
@@ -92,14 +96,14 @@ async function configureCodex(options) {
     modelsell: provider
   };
 
-  await writeFile(filePath, TOML.stringify(current), { mode: 0o600 });
+  await writePrivate(filePath, TOML.stringify(current));
   await saveJSON(credentialsPath, { baseUrl: options.baseUrl, apiKey: options.apiKey });
 
   return { target: 'codex', files: [filePath, credentialsPath] };
 }
 
 async function configureClaude(options) {
-  const filePath = path.join(options.homeDir, '.claude', 'settings.json');
+  const filePath = path.join(options.env?.CLAUDE_CONFIG_DIR || path.join(options.homeDir, '.claude'), 'settings.json');
   await mkdir(path.dirname(filePath), { recursive: true });
   await backupIfExists(filePath);
 
@@ -185,7 +189,7 @@ async function configureOpenClaw(options) {
 
   const config = await readJson(filePath);
   const providers = openClawProviders(options.recommendations);
-  const primaryId = options.models.openclaw || options.model || options.recommendations.codex;
+  const primaryId = options.models.openclaw || options.model || getDefaultModel('openclaw', options.recommendations);
   const primary = providerRef(providers, primaryId) || `modelsell/${primaryId}`;
   const fallbacks = [options.recommendations.claudeFamilies.sonnet, options.recommendations.gemini, ...options.recommendations.textModels.map(m => m.id)]
     .map(id => providerRef(providers, id)).filter(ref => ref && ref !== primary);
@@ -231,7 +235,7 @@ async function configureOpenCode(options) {
   await backupIfExists(filePath);
 
   const config = await readJson(filePath, { jsonc: true });
-  const model = options.models.opencode || options.model || options.recommendations.codex;
+  const model = options.models.opencode || options.model || getDefaultModel('opencode', options.recommendations);
   const models = Object.fromEntries(options.recommendations.textModels.map(m => [m.id, {
     name: m.name || m.id,
     ...(m.contextWindow || m.maxTokens ? { limit: { context: m.contextWindow || 200000, output: m.maxTokens || 32000 } } : {})
@@ -309,8 +313,9 @@ async function configureCrush(options) {
   await backupIfExists(filePath);
 
   const model = pickModel(options, 'crush');
-  const small = options.recommendations.claudeFamilies.haiku;
   const models = agentModels(options, model);
+  const haiku = options.recommendations.claudeFamilies.haiku;
+  const small = models.some(m => m.id === haiku) ? haiku : model;
   const flags = m => [
     '--name', `${m.name || m.id} (ModelSell)`,
     ...(m.contextWindow ? ['--context-window', String(m.contextWindow)] : []),
@@ -334,7 +339,7 @@ async function configureCrush(options) {
   const next = start >= 0 && end > start
     ? current.slice(0, start) + block + current.slice(end + CRUSH_END.length)
     : `${current}${current && !current.endsWith('\n') ? '\n' : ''}${current ? '\n' : ''}${block}\n`;
-  await writeFile(filePath, next, { mode: 0o600 });
+  await writePrivate(filePath, next);
   await saveJSON(path.join(options.configDir, 'credentials.json'), { baseUrl: options.baseUrl, apiKey: options.apiKey });
   return { target: 'crush', files: [filePath, path.join(options.configDir, 'credentials.json')] };
 }
@@ -398,7 +403,7 @@ async function configureKimi(options) {
   config.models = models;
   config.default_model = `modelsell/${model}`;
 
-  await writeFile(filePath, TOML.stringify(config), { mode: 0o600 });
+  await writePrivate(filePath, TOML.stringify(config));
   return { target: 'kimi', files: [filePath] };
 }
 
@@ -413,7 +418,7 @@ async function configureBuddy(options, target) {
 
   let current;
   try { current = JSON.parse(stripUtf8Bom(await readFile(filePath, 'utf8')) || 'null'); }
-  catch (error) { if (error.code !== 'ENOENT') throw new Error(`Failed to read JSON config ${filePath}: ${error.message}`); }
+  catch (error) { if (error.code !== 'ENOENT') throw new Error(`Failed to read JSON config ${filePath}. Check the file format and permissions.`); }
   const asArray = Array.isArray(current) || (current == null && target === 'workbuddy');
   const existing = Array.isArray(current) ? current : Array.isArray(current?.models) ? current.models : [];
 
@@ -456,7 +461,7 @@ async function readToml(filePath) {
     return text.trim() ? TOML.parse(text) : {};
   } catch (error) {
     if (error.code === 'ENOENT') return {};
-    throw new Error(`Failed to read TOML config ${filePath}: ${error.message}`);
+    throw new Error(`Failed to read TOML config ${filePath}. Check the file format and permissions.`);
   }
 }
 
@@ -466,12 +471,12 @@ async function readJson(filePath, { jsonc = false } = {}) {
     return text.trim() ? JSON.parse(jsonc ? stripJsonComments(text) : text) : {};
   } catch (error) {
     if (error.code === 'ENOENT') return {};
-    throw new Error(`Failed to read JSON config ${filePath}: ${error.message}`);
+    throw new Error(`Failed to read JSON config ${filePath}. Check the file format and permissions.`);
   }
 }
 
 async function writeJson(filePath, value) {
-  await writeFile(filePath, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600 });
+  await writePrivate(filePath, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 async function writeEnvironmentFile(filePath, values) {
@@ -479,7 +484,7 @@ async function writeEnvironmentFile(filePath, values) {
   const existing = await readEnv(filePath);
   const merged = { ...existing, ...values };
   const lines = Object.entries(merged).map(([key, value]) => `${key}=${shellEscapeEnv(value)}`);
-  await writeFile(filePath, `${lines.join('\n')}\n`, { mode: 0o600 });
+  await writePrivate(filePath, `${lines.join('\n')}\n`);
 }
 
 async function readEnv(filePath) {
@@ -499,16 +504,23 @@ async function readEnv(filePath) {
   }
 }
 
+async function writePrivate(filePath, content) {
+  const tmp = filePath + '.' + randomUUID() + '.tmp';
+  await writeFile(tmp, content, { flag: 'wx', mode: 0o600 });
+  try { await rename(tmp, filePath); }
+  finally { await unlink(tmp).catch(() => {}); }
+}
+
 async function backupIfExists(filePath) {
   try {
-    await access(filePath);
+    if (!(await lstat(filePath)).isFile()) throw new Error('Refusing to replace a non-regular configuration file.');
   } catch (error) {
     if (error.code === 'ENOENT') return;
     throw error;
   }
 
-  const backupPath = `${filePath}.bak.${timestamp()}`;
-  await copyFile(filePath, backupPath);
+  const backupPath = `${filePath}.bak.${timestamp()}-${randomUUID()}`;
+  await writeFile(backupPath, await readFile(filePath), { flag: 'wx', mode: 0o600 });
 }
 
 function timestamp() {

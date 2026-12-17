@@ -7,13 +7,20 @@ import { createHash, randomUUID } from 'node:crypto';
 import { APIError, sleep } from './client.js';
 import { readJSON, saveJSON } from './config.js';
 
+export function taskURL(template, id) {
+  if (typeof template !== 'string' || !id || ['.', '..'].includes(String(id))) throw new Error('A valid task path and ID are required.');
+  const route = template.replace(/\{(?:request_id|task_id|id)\}/g, encodeURIComponent(id));
+  if (/[{}]/.test(route)) throw new Error('The task path contains an unresolved placeholder.');
+  return route;
+}
+
 export function taskState(raw) {
   const data = raw?.data && !Array.isArray(raw.data) && typeof raw.data === 'object' ? raw.data : raw;
   const native = raw?.output || raw?.task || data?.task || data;
-  const status = String(native?.task_status || native?.status || data?.status || '').toLowerCase();
-  const id = native?.task_id || native?.taskId || data?.task_id || data?.taskId || native?.id || raw?.id || (typeof raw?.data === 'string' ? raw.data : undefined) || (typeof raw?.result === 'string' ? raw.result : undefined);
+  const status = String(native?.task_status || native?.status || native?.state || data?.status || data?.state || '').toLowerCase();
+  const id = native?.task_id || native?.taskId || data?.task_id || data?.taskId || native?.id || raw?.id || (raw?.status_url ? raw.request_id : undefined) || (typeof raw?.data === 'string' ? raw.data : undefined) || (typeof raw?.result === 'string' ? raw.result : undefined);
   const done = ['succeeded', 'success', 'completed', 'done', 'finished'].includes(status);
-  const failed = ['failed', 'failure', 'cancelled', 'canceled', 'error', 'expired', 'rejected'].includes(status);
+  const failed = ['failed', 'failure', 'cancelled', 'canceled', 'error', 'expired', 'rejected', 'nsfw'].includes(status);
   return { id, status, done, failed, reason: native?.error?.message || native?.fail_reason || native?.failReason || native?.message || native?.task_status_msg || raw?.error?.message };
 }
 

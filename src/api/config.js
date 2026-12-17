@@ -9,7 +9,7 @@ export function configDir(env) {
 
 export async function readJSON(file, fallback) {
   try { return JSON.parse(await readFile(file, 'utf8')); }
-  catch (error) { if (error.code === 'ENOENT') return fallback; throw new Error(`Cannot read ${file}: ${error.message}`); }
+  catch (error) { if (error.code === 'ENOENT') return fallback; throw new Error(`Cannot read ${file}. Check the file format and permissions.`); }
 }
 
 export async function saveJSON(file, value) {

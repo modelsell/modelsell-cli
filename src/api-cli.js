@@ -7,15 +7,22 @@ import { parseArgs, buildInput, encodeBody, readStdin, safeObject } from './api/
 import { catalog, summarizeModel } from './api/catalog.js';
 import { serveMCP, MCP_HELP } from './api/mcp.js';
 import { protocols, resolveProtocol, prepareRequest } from './api/protocols.js';
-import { taskState, rememberTask, recalledTask, waitTask, extractOutputs, extractText, saveBytes, saveResponse, downloadOutputs } from './api/tasks.js';
+import { bindPath } from './api/native.js';
+import { taskURL, taskState, rememberTask, recalledTask, waitTask, extractOutputs, extractText, saveBytes, saveResponse, downloadOutputs } from './api/tasks.js';
 import { consumeSSE, realtime } from './api/stream.js';
+import { recommend, estimateFor, quotaSummary, taskTypes } from './api/advice.js';
+import { AGENT_HELP, agentSetup } from './api/agents.js';
 import { agentSkill } from './api/skill.js';
 
-export const API_COMMANDS = new Set(['login', 'logout', 'status', 'models', 'schema', 'endpoints', 'run', 'request', 'show', 'wait', 'history', 'usage', 'price', 'download', 'upload', 'init', 'aliases', 'skill', 'realtime', 'mcp', 'auth']);
+export const API_COMMANDS = new Set(['recommend', 'estimate', 'quota', 'agent', 'login', 'logout', 'status', 'models', 'schema', 'endpoints', 'run', 'request', 'show', 'wait', 'history', 'usage', 'price', 'download', 'upload', 'init', 'aliases', 'skill', 'realtime', 'mcp', 'auth']);
 export const API_HELP = `
 Model invocation / 模型调用:
+  modelsell agent [client] [--install]     Print setup instructions or register local tools
   modelsell login [--key-stdin]             Validate and save an API key
   modelsell models [query] [--type video]   Live catalog; --all public, --compact brief
+  modelsell recommend <task>               Rank authorized models by task, without submission
+  modelsell estimate MODEL_ID              Eligible rates or public base, never a final price
+  modelsell quota                          API key quota only, in server units
   modelsell run [model|alias] -p "..."      Run text, image, video, audio or 3D models
   modelsell run <model> --help              Model endpoint and parameter help
   modelsell schema <model> [--json]         Live metadata + protocol defaults
@@ -35,6 +42,12 @@ Model invocation / 模型调用:
   modelsell mcp                           MCP server (stdio) for agents; mcp --help
   modelsell status | logout                Inspect/clear model API login
   modelsell auth token                    Print the saved key (agent credential helper)
+
+Selection options:
+  Tasks: ${taskTypes.join(', ')}
+  --priority fit|cost|featured --modality text|image|audio|video --endpoint TYPE
+  --input-tokens N --output-tokens N --quantity N --limit N --budget-usd N
+  Budget filters apply to suggestions only. No billing cap is enforced.
 
 Run options:
   -p, --prompt TEXT             Prompt shortcut for the selected protocol
@@ -61,7 +74,7 @@ Auth: MODELSELL_API_KEY, MODELSELL_BASE_URL; Node.js 18+ or packaged binary.
 Existing modelsell configure / config commands still configure Agent tools.
 `;
 
-async function hiddenKey(stdin, stderr) {
+export async function hiddenKey(stdin, stderr) {
   if (!stdin.isTTY || !stdin.setRawMode) throw new Error('Use MODELSELL_API_KEY or login --key-stdin in non-interactive environments.');
   stderr.write('ModelSell API key (hidden): ');
   const wasRaw = stdin.isRaw;
@@ -100,13 +113,25 @@ export async function runAPI(argv, env = process.env, io = {}) {
     const parsed = parseArgs(argv.slice(1)); flags = parsed.flags;
     const [arg, ...rest] = parsed.positional;
     if (rest.length) throw new Error('Too many positional arguments.');
+    if (!['recommend', 'estimate'].includes(command) && ['priority', 'modality', 'budget-usd', 'input-tokens', 'output-tokens', 'quantity'].some(key => flags[key] !== undefined)) {
+      throw new Error('Selection and budget flags do not limit submissions. Use recommend or estimate first.');
+    }
+    if (command === 'agent') {
+      if (flags.help) { flags.json ? emit({ help: AGENT_HELP }) : write(AGENT_HELP + '\n'); return 0; }
+      if (Object.keys(parsed.dynamic).length) throw new Error('Unknown option. See modelsell agent --help.');
+      const result = await agentSetup(arg, flags, env, cwd, io.execute);
+      if (result.clients && !flags.json) write(result.clients.map(({ slug, name, mode }) => [slug, name, mode].join('\t')).join('\n') + '\n');
+      else emit(result);
+      return 0;
+    }
+    if (flags.install || (flags['read-only'] && command !== 'mcp')) throw new Error('Use --install with agent and --read-only with agent or mcp.');
     if (command === 'mcp') {
       if (flags.help) { flags.json ? emit({ help: MCP_HELP }) : write(MCP_HELP); return 0; }
-      if (arg || Object.keys(parsed.dynamic).length) throw new Error('Use modelsell mcp [--base-url URL].');
+      if (arg || Object.keys(parsed.dynamic).length) throw new Error('Use modelsell mcp [--base-url URL] [--read-only].');
       return await serveMCP({ runAPI, env, flags, stdin, stdout, stderr, cwd, fetch: io.fetch });
     }
     if (flags.help && (!['run', 'schema'].includes(command) || !arg)) { flags.json ? emit({ help: API_HELP }) : write(API_HELP); return 0; }
-    if (!['run', 'request', 'upload'].includes(command) && Object.keys(parsed.dynamic).length) throw new Error(`Unknown option: ${Object.keys(parsed.dynamic)[0]}`);
+    if (!['run', 'request', 'upload', 'realtime'].includes(command) && Object.keys(parsed.dynamic).length) throw new Error(`Unknown option: ${Object.keys(parsed.dynamic)[0]}`);
     settings = await loadSettings(env, flags, cwd);
     const timeout = positiveNumber(flags.timeout, 600, '--timeout') * 1000;
     const interval = positiveNumber(flags['poll-interval'], 2, '--poll-interval') * 1000;
@@ -154,6 +179,14 @@ export async function runAPI(argv, env = process.env, io = {}) {
       for (const file of files) await saveBytes(file, agentSkill, true);
       output({ files }); return 0;
     }
+    if (command === 'quota') { output(quotaSummary(await client.request('/api/usage/token/'))); return 0; }
+    if (command === 'recommend' || command === 'estimate') {
+      if (!settings.apiKey) throw new Error('Sign in privately with modelsell login to check permitted models.');
+      if (flags.all) throw new Error('This command requires the authorized model list.');
+      const data = await catalog(client);
+      output(command === 'recommend' ? recommend(data, arg, flags) : estimateFor(data, arg, flags));
+      return 0;
+    }
     if (command === 'usage') { output(await client.request('/api/usage/token/')); return 0; }
     if (command === 'history') {
       const dir = path.join(settings.dir, 'tasks');
@@ -181,7 +214,17 @@ export async function runAPI(argv, env = process.env, io = {}) {
     }
     if (command === 'realtime') {
       if (!arg) throw new Error('Use modelsell realtime MODEL.');
-      await realtime(client, arg, { stdin, write, signal: cancellation.signal, headers }); return 0;
+      const { models, endpoints } = await catalog(client, { all: true });
+      const entry = models.find(m => m.id === arg);
+      // Unlisted OpenAI-compatible realtime models still accept the original bridge.
+      const endpoint = resolveProtocol(arg, entry, endpoints, flags.endpoint || (!entry ? 'realtime' : undefined));
+      if (!endpoint.websocket) throw new Error('Choose an advertised WebSocket endpoint with --endpoint.');
+      if (entry && flags.endpoint && flags.endpoint !== 'realtime' && !entry.supported_endpoint_types?.includes(flags.endpoint)) throw new Error('This model does not advertise the selected WebSocket endpoint.');
+      if (Object.keys(parsed.dynamic).some(key => key !== 'voice_id') || flags['input-file'] || flags.input || flags.file || flags.prompt !== undefined) throw new Error('Use --voice-id for the URL and send native JSONL events on stdin.');
+      const socketPath = bindPath(endpoint.path, arg, parsed.dynamic);
+      apiURL(settings.baseUrl, socketPath);
+      if (flags['dry-run']) { output({ model: arg, endpoint: endpoint.type, method: 'GET', path: socketPath, transport: 'websocket', submit: false }); return 0; }
+      await realtime(client, arg, { stdin, write, signal: cancellation.signal, headers, route: socketPath, beta: endpoint.type === 'realtime' }); return 0;
     }
 
     let model, protocol, body, route, method = 'POST', record;
@@ -189,7 +232,7 @@ export async function runAPI(argv, env = process.env, io = {}) {
       if (!arg) throw new Error('A task ID is required.');
       record = await recalledTask(settings, arg);
       if (record && record.base_url !== settings.baseUrl) throw new Error('Task belongs to a different API origin.');
-      if (flags['fetch-path']) record = { created_at: new Date().toISOString(), ...record, id: arg, fetch_path: flags['fetch-path'].replaceAll('{task_id}', encodeURIComponent(arg)), fetch_method: 'GET' };
+      if (flags['fetch-path']) record = { created_at: new Date().toISOString(), ...record, id: arg, fetch_path: taskURL(flags['fetch-path'], arg), fetch_method: 'GET' };
       if (!record?.fetch_path) throw new Error('Task is not in local history. Supply --fetch-path /path/{task_id}.');
       record.raw = await client.request(record.fetch_path, { method: record.fetch_method || 'GET' });
       const raw = command === 'wait' ? await poll(record) : record.raw;
@@ -204,7 +247,7 @@ export async function runAPI(argv, env = process.env, io = {}) {
       body = await buildInput(flags, parsed.dynamic, {}, stdin, cwd);
       if (['GET', 'HEAD'].includes(method) && (Object.keys(body).length || flags.file?.length || flags.multipart)) throw new Error('GET/HEAD cannot send a body; use query parameters in the path.');
     } else {
-      const data = await catalog(client, { all: flags.all || ['schema', 'price', 'endpoints'].includes(command) || flags.help });
+      const data = await catalog(client, { all: flags.all || ['price', 'endpoints'].includes(command) || flags.help });
       if (data.warning) progress(data.warning);
       if (command === 'models') {
         const query = (arg || '').toLowerCase();
@@ -217,6 +260,15 @@ export async function runAPI(argv, env = process.env, io = {}) {
       model = alias?.model || token;
       if (!model || typeof model !== 'string') throw new Error('Specify a model ID or set defaultModel in modelsell.json.');
       const entry = data.models.find(m => m.id === model);
+      if (!flags.path && entry?.protocol_scope === 'key-groups' && ['schema', 'run'].includes(command)) {
+        const endpoints = entry.supported_endpoint_types;
+        const chosen = flags.endpoint || alias?.endpoint;
+        if (!endpoints.length) throw new Error('No compatible endpoint for the key’s eligible groups.');
+        if (chosen && !endpoints.includes(chosen) && chosen !== resolveProtocol(model, entry, data.endpoints).type) throw new Error('The selected endpoint is not listed for this key’s eligible groups.');
+      }
+      if (io.mcp && command === 'run' && (!entry || (data.scope !== 'api-key' && !flags['dry-run']))) {
+        throw new Error('Select a listed model. Sign in privately and call modelsell_list_models before submitting.');
+      }
       if (!entry && !['schema', 'price'].includes(command) && !flags.help && !flags.endpoint && !flags.path) throw new Error(`Model ${model} is not in the available catalog. Check models or explicitly select --endpoint.`);
       if (command === 'price') {
         if (!entry) throw new Error('No public pricing metadata for this model.');
@@ -224,19 +276,21 @@ export async function runAPI(argv, env = process.env, io = {}) {
       }
       protocol = flags.path ? { type: 'native', path: flags.path, method: flags.method || 'POST', parameters: {} } : resolveProtocol(model, entry, data.endpoints, flags.endpoint || alias?.endpoint);
       if (command === 'schema' || flags.help) {
-        const info = { model, endpoint: protocol, model_metadata: entry || null, note: 'Endpoint schemas may be partial. -i and --input-file pass native fields unchanged.' };
+        const info = { model, scope: data.scope, endpoint: protocol, model_metadata: entry || null, note: 'Endpoint schemas may be partial. -i and --input-file pass native fields unchanged.' };
         output(info, `${model}\n${protocol.method} ${protocol.path}\nSchema: ${protocol.schema_source || 'native'} (may be partial)\n` + Object.entries(protocol.parameters || {}).map(([k, s]) => `  --${k.replaceAll('_', '-')}\t${s.type || 'any'}${s.required ? ' (required)' : ''}\t${s.description || ''}${s.enum ? ' [' + s.enum.join(', ') + ']' : ''}`).join('\n') + '\nUse -i key=value or --input-file FILE for all native fields.'); return 0;
       }
-      if (protocol.websocket) throw new Error(`Use modelsell realtime ${model} for JSONL WebSocket events.`);
+      if (protocol.websocket) throw new Error(`Use modelsell realtime ${model} --endpoint ${protocol.type} for JSONL WebSocket events.`);
       body = await buildInput(flags, parsed.dynamic, safeObject(alias?.input || {}), stdin, cwd, protocol.parameters);
       ({ route, body } = prepareRequest(protocol, model, body, flags.stream));
       method = protocol.method || 'POST';
       if (protocol.multipart) flags.multipart = true;
-      if (protocol.binary && !flags.output) throw new Error('Speech returns binary audio. Specify --output FILE before submitting.');
-      if (['transcription', 'translation', 'openai-image-edit'].includes(protocol.type) && !(flags.file || []).some(f => f.startsWith(protocol.type === 'openai-image-edit' ? 'image=' : 'file='))) throw new Error('This endpoint requires --file image=PATH (image edit) or --file file=PATH (audio).');
+      if (protocol.binary && !flags.output && !flags['dry-run']) throw new Error('This endpoint returns binary data. Specify --output FILE before submitting.');
+      if (protocol.fileField && !(flags.file || []).some(f => f.startsWith(protocol.fileField + '='))) throw new Error(`This endpoint requires --file ${protocol.fileField}=PATH.`);
     }
+    if (/[{}]/.test(route)) throw new Error('Unresolved URL parameter. Supply a complete path.');
     apiURL(settings.baseUrl, route);
-    if (flags['fetch-path']) apiURL(settings.baseUrl, flags['fetch-path'].replaceAll('{task_id}', 'preview'));
+    const pollingPath = flags['fetch-path'] || protocol?.fetch_path;
+    if (pollingPath) apiURL(settings.baseUrl, taskURL(pollingPath, 'preview'));
     if (flags.stream && (flags.output || flags.download)) throw new Error('Use shell redirection for streams; --output/--download are for non-stream responses.');
     if (flags['dry-run']) { output({ model, method, path: route, body, files: flags.file || [], multipart: Boolean(flags.multipart), submit: false }); return 0; }
     if (flags.output) {
@@ -252,7 +306,7 @@ export async function runAPI(argv, env = process.env, io = {}) {
         catch (error) { if (error.code !== 'ENOENT' || parent === path.dirname(parent)) throw error; parent = path.dirname(parent); }
       }
     }
-    const encoded = ['GET', 'HEAD'].includes(method) ? undefined : await encodeBody(body, flags, cwd);
+    const encoded = ['GET', 'HEAD'].includes(method) ? undefined : await encodeBody(body, flags, cwd, { expandFiles: !io.mcp });
     const { response, cleanup } = await client.request(route, { method, body: encoded, headers: { ...protocol?.headers, ...headers }, raw: true });
     try {
       const contentType = response.headers.get('content-type') || '';
@@ -268,11 +322,12 @@ export async function runAPI(argv, env = process.env, io = {}) {
       const error = businessError(raw);
       if (error) throw new APIError(error, { response: raw });
       const state = taskState(raw);
-      const fetchPath = flags['fetch-path'] || protocol?.fetch_path;
+      const fetchPath = pollingPath;
+      if (fetchPath?.includes('{request_id}') && raw.request_id) state.id = raw.request_id;
       // An image request ID is not always a task ID; only poll pending/task-shaped responses.
-      const pending = state.id && fetchPath && (flags['fetch-path'] || state.status || raw.task_id || raw.taskId || typeof raw.data === 'string' || typeof raw.result === 'string' || raw.output?.task_id || raw.data?.task_id || ['seedance2-native-video', 'videos', 'openai-video', 'dashscope.tripo.3d'].includes(protocol?.type));
+      const pending = state.id && fetchPath && (flags['fetch-path'] || (fetchPath.includes('{request_id}') && raw.request_id) || state.status || raw.task_id || raw.taskId || typeof raw.data === 'string' || typeof raw.result === 'string' || raw.output?.task_id || raw.data?.task_id || ['seedance2-native-video', 'videos', 'openai-video', 'dashscope.tripo.3d'].includes(protocol?.type));
       if (pending) {
-        record = { id: String(state.id), model, endpoint: protocol?.type, fetch_path: fetchPath.replaceAll('{task_id}', encodeURIComponent(state.id)), fetch_method: protocol?.fetch_method || 'GET', created_at: new Date().toISOString(), raw };
+        record = { id: String(state.id), model, endpoint: protocol?.type, fetch_path: taskURL(fetchPath, state.id), fetch_method: protocol?.fetch_method || 'GET', created_at: new Date().toISOString(), raw };
         try { await rememberTask(settings, record); }
         catch (error) { throw new APIError(`Task submitted, but local history could not be saved: ${error.message}`, { task_id: record.id, fetch_path: record.fetch_path }); }
         progress(`Task submitted: ${record.id}. Resume: modelsell wait ${record.id}`);

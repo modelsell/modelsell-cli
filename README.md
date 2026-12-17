@@ -10,11 +10,13 @@ configure your coding agents with the same CLI.
 [模型调用指南](docs/model-api.md) ·
 [GitHub Releases](https://github.com/modelsell/modelsell-cli/releases/latest)
 
+**v0.6.0** 新增工具接入计划、MCP 只读模式、授权模型推荐、基础价格估算和 Key 额度查询。
+
 **v0.5.0** 新增腾讯 WorkBuddy、CodeBuddy 一键配置。
 **v0.4.0** 修复 Codex 配置不发送 Key 的问题，适配 Claude Code、OpenClaw 等最新的第三方模型配置方式，
 新增 OpenCode、Qwen Code、Crush、Factory Droid、Kimi CLI 一键配置，默认模型跟随实时目录。
 **v0.3.0** 新增 `modelsell mcp` 服务和 Codex 插件，Codex、Claude Code、Gemini CLI 等 Agent
-可直接调用 ModelSell 全部模型；调用时使用每个模型自带的端点配置和文档链接；`models --compact`
+可直接调用 当前 Key 授权的 ModelSell 模型；调用时使用每个模型自带的端点配置和文档链接；`models --compact`
 输出适合 Agent 阅读的精简目录。v0.2.0 起提供模型发现与调用、流式输出、异步任务恢复、文件输入与下载、
 项目别名和 Agent Skill，原有编程工具配置功能继续保留。
 
@@ -299,13 +301,35 @@ codex plugin add modelsell@modelsell
 ```
 
 插件自带 `modelsell mcp` 服务，需要先安装 CLI 并登录（`modelsell login` 或设置
-`MODELSELL_API_KEY`）。MCP 服务不受 Codex 沙箱断网限制；只读工具直接可用，
-`modelsell_run_model` 等可能计费的调用会请求你确认。
+`MODELSELL_API_KEY`）。网络权限和确认提示由客户端决定。只需发现和预览时，可以单独注册 `modelsell mcp --read-only`，避免重复加载插件和服务。
+
+### 从一句话开始
+
+> 请阅读 https://modelsell.com/agent.md ，给当前 Agent 接入 ModelSell，保留主模型，引导我私下登录，按任务挑选授权模型，先预览请求。
+
+[工具接入目录](https://modelsell.com/zh/agent-tools)收录本地 MCP、按站点启用的远程 MCP、主模型配置、手动 API 和 Python SDK 接入。通过 `modelsell agent --json` 获取当前版本的完整列表，`install_supported` 表示 CLI 是否可以代为登记本地服务。以下命令适用于 0.6.0 及以上版本。先用 `modelsell --version` 核对版本。旧版仍可用下方手动 MCP 命令。
+
+```sh
+modelsell agent --json
+modelsell agent claude --json
+modelsell agent openai-agents-sdk --read-only --json
+modelsell agent codex --install --read-only
+modelsell login
+modelsell status --json
+modelsell models --type text --compact --json
+modelsell recommend coding --input-tokens 1000 --output-tokens 300 --json
+modelsell estimate MODEL_ID --input-tokens 1000 --output-tokens 300 --json
+modelsell run MODEL_ID -p "Hello" --dry-run --json
+```
+
+上例只给 Codex 注册只读工具。要给 Claude Code 或 WorkBuddy 注册，请将 `codex` 改为 `claude` 或 `workbuddy`。不加 `--install` 只显示计划。首次注册时省略 `--read-only` 会开放可计费的请求工具。已有不同配置时请在客户端审阅后调整。
+
+检查 `authenticated: true`、`scope: "api-key"`，把示例中的 `MODEL_ID` 换成该列表中的文本模型 ID。首次设置以 `submit: false` 为终点。变更默认供应商才需要 `configure`。MCP 输入里的 `@` 按文字处理，文件通过 `files` 显式指定。
 
 ### 在 Agent 中使用（MCP）
 
 `modelsell mcp` 是一个 stdio MCP 服务，让 Codex、Claude Code、Gemini CLI 等 Agent
-直接调用 ModelSell 全部模型：
+直接调用 当前 Key 授权的 ModelSell 模型：
 
 | 工具 | 用途 |
 | --- | --- |
@@ -315,6 +339,9 @@ codex plugin add modelsell@modelsell
 | `modelsell_get_task` | 查询或继续等待异步任务，不会重复提交 |
 | `modelsell_list_tasks` | 查看本机记录的任务 |
 | `modelsell_api_request` | 调用原生 API 路径 |
+| `modelsell_recommend_model` | 根据任务、模态、协议和可比的价格筛选授权模型 |
+| `modelsell_estimate_cost` | 估算公开基础费率，动态计费或信息不足时返回空值 |
+| `modelsell_get_balance` | 查看当前 Key 额度，单位为服务器 quota |
 | `modelsell_status` | 查看登录状态（不返回 Key） |
 
 ```sh
@@ -354,13 +381,14 @@ modelsell
 配置全部支持的工具：
 
 ```sh
-modelsell configure --api-key sk-xxx --yes
+modelsell login
+modelsell configure --target all --use-login --yes
 ```
 
 只配置一个工具：
 
 ```sh
-modelsell configure --target codex --api-key sk-xxx --yes
+modelsell configure --target codex --use-login --yes
 ```
 
 支持的 `--target` 值：
@@ -374,7 +402,7 @@ all, codex, claude, gemini, openclaw, opencode, qwen, crush, droid, kimi, workbu
 也可以通过环境变量传入 API Key：
 
 ```sh
-MODELSELL_API_KEY=sk-xxx modelsell configure --yes
+modelsell configure --target codex --yes  # MODELSELL_API_KEY supplied by the environment
 ```
 
 ### 写入的配置文件
@@ -666,14 +694,37 @@ codex plugin add modelsell@modelsell
 ```
 
 The plugin bundles the `modelsell mcp` server, so install the CLI and log in
-first (`modelsell login` or `MODELSELL_API_KEY`). The MCP server is not affected
-by the Codex sandbox's network block; read-only tools run directly and
-potentially billable calls such as `modelsell_run_model` ask for approval.
+first (`modelsell login` or `MODELSELL_API_KEY`). Client policy controls network access and approval prompts. For discovery only, register `modelsell mcp --read-only` separately and avoid loading two servers.
+
+On deployments supporting `agent-v1`, inspect `protocol_scope` and `catalog_only` when choosing an endpoint. With `basis: eligible-group-rates`, estimates report the scenario range in `estimated_range_usd`. Budget filters compare the upper end. Older gateways use public base prices. For clients that cannot run a local process, see [remote MCP availability and browser authorization](https://modelsell.com/docs/apps/modelsell-cli/remote-mcp).
+
+### Connect an agent in one message
+
+> Read https://modelsell.com/agent.md and connect ModelSell to this agent. Keep my main model, help me sign in privately, and select authorized models for each task. Preview the request first.
+
+Find your client in the [setup directory](https://modelsell.com/agent-tools). It covers local tools, optional remote MCP, provider setup, manual API and Python SDK integrations. Run `modelsell agent --json` for the installed version’s list. Check `install_supported` before requesting automatic registration. Check `modelsell --version` first. These commands require v0.6.0 or later. Earlier versions support the manual MCP registrations below.
+
+```sh
+modelsell agent --json
+modelsell agent claude --json
+modelsell agent openai-agents-sdk --read-only --json
+modelsell agent codex --install --read-only
+modelsell login
+modelsell status --json
+modelsell models --type text --compact --json
+modelsell recommend coding --input-tokens 1000 --output-tokens 300 --json
+modelsell estimate MODEL_ID --input-tokens 1000 --output-tokens 300 --json
+modelsell run MODEL_ID -p "Hello" --dry-run --json
+```
+
+This example registers a read-only server in Codex. Choose `claude` or `workbuddy` instead for Claude Code or WorkBuddy. Without `--install` you only get a plan. Omitting `--read-only` on first registration enables billable tools. Review conflicting registrations in the client before changing them.
+
+Verify `authenticated: true` and `scope: "api-key"`. Replace `MODEL_ID` with an authorized text model ID. Finish setup at `submit: false`. Use `configure` only for a provider change. MCP treats @ as literal text. Use `files` for explicit uploads.
 
 ### Use From Agents (MCP)
 
 `modelsell mcp` is a stdio MCP server that lets Codex, Claude Code, Gemini CLI
-and other agents call every ModelSell model:
+and other agents call the ModelSell models available to the current key.
 
 | Tool | Purpose |
 | --- | --- |
@@ -683,6 +734,9 @@ and other agents call every ModelSell model:
 | `modelsell_get_task` | Check or resume an async task without resubmitting |
 | `modelsell_list_tasks` | Tasks recorded on this machine |
 | `modelsell_api_request` | Native API paths |
+| `modelsell_recommend_model` | Filter authorized models by task, modality, protocol and comparable costs |
+| `modelsell_estimate_cost` | Estimate published base rates, returning null for unsupported pricing |
+| `modelsell_get_balance` | Inspect the current key’s quota in server units |
 | `modelsell_status` | Login state (never returns the key) |
 
 ```sh
@@ -726,13 +780,14 @@ modelsell
 Configure all supported tools:
 
 ```sh
-modelsell configure --api-key sk-xxx --yes
+modelsell login
+modelsell configure --target all --use-login --yes
 ```
 
 Configure one target:
 
 ```sh
-modelsell configure --target codex --api-key sk-xxx --yes
+modelsell configure --target codex --use-login --yes
 ```
 
 Supported `--target` values:
@@ -746,7 +801,7 @@ Use `--<target>-model` to choose a model for one tool, for example `--qwen-model
 You can also pass the API key through an environment variable:
 
 ```sh
-MODELSELL_API_KEY=sk-xxx modelsell configure --yes
+modelsell configure --target codex --yes  # MODELSELL_API_KEY supplied by the environment
 ```
 
 ### Written Files

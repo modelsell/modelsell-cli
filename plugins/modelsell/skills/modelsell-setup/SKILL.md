@@ -1,20 +1,12 @@
 ---
 name: modelsell-setup
-description: Install the modelsell CLI and sign in when a ModelSell task fails because the command is missing or no API key is configured. Use before running ModelSell models on a machine where modelsell status does not succeed.
+description: Connect a client to ModelSell when the CLI, MCP server or private login is missing. Use for new setup or access verification.
 ---
 
-# Modelsell CLI setup
+# ModelSell CLI setup
 
-Check the CLI first with modelsell status --json. If it succeeds, use the modelsell skill and skip this one.
-
-If the command is missing, ask the user before installing anything. Installers:
-
-- macOS / Linux: curl -fsSL https://raw.githubusercontent.com/modelsell/modelsell-cli/main/install.sh | sh (mirror: https://static.modelsell.com/modelsell-cli/install.sh)
-- Windows PowerShell: irm https://raw.githubusercontent.com/modelsell/modelsell-cli/main/install.ps1 | iex
-- Node.js 18+: npm install -g modelsell-cli
-
-The installers put the binary in ~/.local/bin; if modelsell is not on PATH, call ~/.local/bin/modelsell directly.
-
-If no key is configured, ask the user to run modelsell login in their own terminal (input is hidden), or to export MODELSELL_API_KEY. Never ask the user to paste the key into the conversation, and never print, log, or write keys to project files. modelsell login --key-stdin is for automation that already holds the key.
-
-Confirm with modelsell status --json, then continue with the modelsell skill.
+1. Look for an existing ModelSell plugin or MCP server. Verify its origin, authenticated state and authorized model scope before installing a second copy. Use modelsell status --json and modelsell models --compact --json when using the CLI.
+2. With permission, install the official modelsell-cli package with npm install -g modelsell-cli (Node.js 18+), or use the release for the user's operating system from https://github.com/modelsell/modelsell-cli/releases. Verify modelsell --version and modelsell mcp --help. Use the installed path if the desktop application cannot find the command.
+3. In v0.6.0+, modelsell agent <client> --json shows the plan. Use --install only for the requested client and --read-only for discovery and preview only. Do not replace an existing registration. For older clients, see https://modelsell.com/agent-tools. The Codex plugin includes the MCP server already.
+4. When a key is needed, have the user run modelsell login in a private terminal. Never ask for a key in chat. Never print it, inspect saved credentials or write a key to a project file. Only use MODELSELL_API_KEY when securely supplied by the user.
+5. Confirm authenticated=true, then check scope=api-key on model discovery. Run a synthetic dry-run with an authorized model. Report submit=false and any client restart required. Leave model generation and main provider changes to separate user requests.

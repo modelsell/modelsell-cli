@@ -1,10 +1,13 @@
+import { VERSION } from '../version.js';
+import { taskTypes } from './advice.js';
 import { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 
 export const MCP_HELP = `
 modelsell mcp: Model Context Protocol server over stdio.
 
-Agents get tools to list, inspect, run and resume every ModelSell model.
+Agents get tools to list, inspect, preview, run and resume supported models.
+Use --read-only to allow discovery and dry-run previews only.
 Credentials come from MODELSELL_API_KEY or modelsell login, never from tool input.
 
 Register it:
@@ -12,6 +15,7 @@ Register it:
                (or install the ModelSell Codex plugin, which bundles it)
   Claude Code  claude mcp add modelsell -- modelsell mcp
   Gemini CLI   gemini mcp add modelsell modelsell mcp
+  WorkBuddy    modelsell agent workbuddy --install
   Other        command "modelsell", args ["mcp"]
 
 Video and other long jobs can exceed a client's tool timeout. Raise it
@@ -24,7 +28,43 @@ const string = description => ({ type: 'string', description });
 const number = description => ({ type: 'number', description });
 const boolean = description => ({ type: 'boolean', description });
 
+const usageFields = {
+  input_tokens: number('Expected uncached input text tokens per request'),
+  output_tokens: number('Expected output text tokens per request'),
+  quantity: number('Count of requests or images for the published base price')
+};
+const usageArgs = a => [...opt('--input-tokens', a.input_tokens), ...opt('--output-tokens', a.output_tokens), ...opt('--quantity', a.quantity)];
+
 export const tools = [
+  {
+    name: 'modelsell_recommend_model',
+    description: 'Find authorized models for a specific task and input modality. Uses available protocols and compares eligible group estimates or published base prices. Never submits, reserves funds or guarantees a price.',
+    inputSchema: { type: 'object', required: ['task'], properties: {
+      task: { type: 'string', enum: taskTypes },
+      modality: string('Additional input modality required'),
+      priority: { type: 'string', enum: ['fit', 'cost', 'featured'] },
+      endpoint: string('Require a specific API protocol'),
+      budget_usd: number('Filter known base estimates only. This does not enforce a charge limit.'),
+      limit: number('Number of suggestions from 1 to 20'),
+      ...usageFields
+    } },
+    annotations: { readOnlyHint: true },
+    args: a => ['recommend', a.task, ...opt('--priority', a.priority), ...opt('--modality', a.modality), ...opt('--endpoint', a.endpoint), ...opt('--budget-usd', a.budget_usd), ...opt('--limit', a.limit), ...usageArgs(a)]
+  },
+  {
+    name: 'modelsell_estimate_cost',
+    description: 'Estimate eligible group rates or published base rates for an authorized model using explicit text token counts or fixed-price quantities. Returns null when unknown. Check the supplier and actual billing conditions before spending.',
+    inputSchema: { type: 'object', required: ['model'], properties: { model: string('Exact authorized model ID'), ...usageFields } },
+    annotations: { readOnlyHint: true },
+    args: a => ['estimate', a.model, ...usageArgs(a)]
+  },
+  {
+    name: 'modelsell_get_balance',
+    description: 'Check remaining API-key quota in server units. Does not return the API key, account balance, username or model restrictions.',
+    inputSchema: { type: 'object', properties: {} },
+    annotations: { readOnlyHint: true },
+    args: () => ['quota']
+  },
   {
     name: 'modelsell_status',
     description: 'Show the ModelSell API origin and whether an API key is configured. Never returns the key.',
@@ -60,7 +100,7 @@ export const tools = [
     inputSchema: { type: 'object', required: ['model'], properties: {
       model: string('Model ID or project alias'),
       prompt: string('Prompt text'),
-      input: { type: 'object', description: 'Native request fields, e.g. {"size":"1024x1024"} or {"messages":[...]}. Strings starting with @ are read as local files and sent as data URIs.' },
+      input: { type: 'object', description: 'Native request fields, e.g. {"size":"1024x1024"} or {"messages":[...]}. Strings are literal. For JSON media use a data URI or an approved URL.' },
       endpoint: string('Explicit protocol, e.g. anthropic, gemini, image-generation, openai-video, seedance2-native-video, speech, embeddings'),
       files: { type: 'object', additionalProperties: { type: 'string' }, description: 'Multipart uploads as {field: local path}, e.g. {"file": "./speech.wav"} or {"image": "./photo.png"}' },
       download_dir: string('Directory to save generated media into (relative to the server working directory)'),
@@ -113,16 +153,55 @@ export const tools = [
 // --flag=value keeps values that start with a dash from being read as options.
 function opt(flag, value) { return value === undefined || value === null || value === '' ? [] : [`${flag}=${value}`]; }
 
+function invalid(message) {
+  return Object.assign(new Error(message), { code: -32602 });
+}
+
+function exposedTools(readOnly) {
+  if (!readOnly) return tools;
+  return tools.filter(t => ['modelsell_status', 'modelsell_list_models', 'modelsell_describe_model', 'modelsell_run_model',
+    'modelsell_recommend_model', 'modelsell_estimate_cost', 'modelsell_get_balance'].includes(t.name))
+    .map(t => t.name === 'modelsell_run_model' ? {
+      ...t,
+      description: 'Preview a request only. Supply dry_run: true. This server cannot submit jobs.',
+      annotations: { readOnlyHint: true },
+      inputSchema: { ...t.inputSchema, required: ['model', 'dry_run'], properties: {
+        ...t.inputSchema.properties, dry_run: { type: 'boolean', const: true }
+      } }
+    } : t);
+}
+
+function validateArguments(schema, args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) throw invalid('Tool arguments must be an object.');
+  for (const key of schema.required || []) {
+    if (!Object.hasOwn(args, key) || args[key] === '') throw invalid('Missing argument: ' + key);
+  }
+  for (const [key, value] of Object.entries(args)) {
+    if (!Object.hasOwn(schema.properties, key)) throw invalid('Unsupported tool argument: ' + key);
+    const property = schema.properties[key];
+    if (typeof value !== property.type || value === null || Array.isArray(value) ||
+        ('const' in property && value !== property.const) ||
+        (property.enum && !property.enum.includes(value)) ||
+        (typeof value === 'number' && !Number.isFinite(value))) throw invalid('Invalid tool argument: ' + key);
+    if (key === 'files' && Object.entries(value).some(([field, file]) =>
+      !/^[A-Za-z0-9_.-]+(?:\[\])?$/.test(field) || typeof file !== 'string' || !file)) throw invalid('Invalid file field or path.');
+  }
+  // Only positional arguments can be confused with switches. Options below
+  // use --name=value, so prompts and other data may legitimately start with '-'.
+  for (const key of ['query', 'model', 'task_id', 'path', 'task']) {
+    if (args[key]?.startsWith('-')) throw invalid('Unexpected option in ' + key);
+  }
+}
+
 export async function callTool(name, args, { runAPI, env, flags = {}, cwd, fetch }) {
-  const tool = tools.find(t => t.name === name);
-  if (!tool) throw Object.assign(new Error(`Unknown tool: ${name}`), { code: -32602 });
-  if (args === null || typeof args !== 'object' || Array.isArray(args)) throw Object.assign(new Error('Tool arguments must be an object.'), { code: -32602 });
-  for (const key of tool.inputSchema.required || []) if (args[key] === undefined || args[key] === '') throw Object.assign(new Error(`Missing argument: ${key}`), { code: -32602 });
+  const tool = exposedTools(flags['read-only']).find(t => t.name === name);
+  if (!tool) throw invalid('Tool unavailable: ' + name);
+  validateArguments(tool.inputSchema, args);
   const argv = [...tool.args(args), '--json', ...opt('--base-url', flags['base-url'])];
   let out = '', err = '';
   const input = tool.stdin?.(args);
   const code = await runAPI(argv, env, {
-    cwd, fetch, quiet: true,
+    cwd, fetch, quiet: true, mcp: true,
     stdin: Readable.from(input ? [input] : []),
     stdout: new Writable({ write(chunk, _, done) { out += chunk; done(); } }),
     stderr: new Writable({ write(chunk, _, done) { err += chunk; done(); } })
@@ -140,6 +219,7 @@ export async function callTool(name, args, { runAPI, env, flags = {}, cwd, fetch
 }
 
 export async function serveMCP({ runAPI, env, flags, stdin, stdout, stderr, cwd, fetch }) {
+  const readOnly = Boolean(flags['read-only']);
   const send = message => stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
   const pending = new Set();
   const lines = createInterface({ input: stdin, crlfDelay: Infinity });
@@ -148,6 +228,10 @@ export async function serveMCP({ runAPI, env, flags, stdin, stdout, stderr, cwd,
     let message;
     try { message = JSON.parse(line); }
     catch { send({ id: null, error: { code: -32700, message: 'Parse error' } }); continue; }
+    if (!message || Array.isArray(message) || typeof message !== 'object' || typeof message.method !== 'string' ||
+        ('params' in message && (!message.params || Array.isArray(message.params) || typeof message.params !== 'object'))) {
+      send({ id: null, error: { code: -32600, message: 'Invalid request' } }); continue;
+    }
     const work = handle(message).then(result => {
       if (message.id !== undefined && result !== undefined) send({ id: message.id, result });
     }, error => {
@@ -164,13 +248,14 @@ export async function serveMCP({ runAPI, env, flags, stdin, stdout, stderr, cwd,
       return {
         protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: 'modelsell', version: '0.5.0' },
-        instructions: 'Use modelsell_list_models to find a model, modelsell_describe_model to see its parameters and docs, then modelsell_run_model. Never resubmit a billable job after a timeout; resume it with modelsell_get_task.'
+        serverInfo: { name: 'modelsell', version: VERSION },
+        instructions: 'Confirm scope=api-key with modelsell_list_models. Use modelsell_recommend_model to shortlist and modelsell_estimate_cost to check available base estimates. Inspect inputs with modelsell_describe_model and preview with modelsell_run_model using dry_run=true. ' +
+          (readOnly ? 'This server only supports discovery and preview.' : 'Check costs and ask before charges or file transfers. Resume timed-out jobs with modelsell_get_task. Never submit a second time automatically.')
       };
     }
     if (method === 'ping') return {};
-    if (method === 'tools/list') return { tools: tools.map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema, ...(annotations ? { annotations } : {}) })) };
-    if (method === 'tools/call') return callTool(params.name, params.arguments || {}, { runAPI, env, flags, cwd, fetch });
+    if (method === 'tools/list') return { tools: exposedTools(readOnly).map(({ name, description, inputSchema, annotations }) => ({ name, description, inputSchema: { ...inputSchema, additionalProperties: false }, ...(annotations ? { annotations } : {}) })) };
+    if (method === 'tools/call') return callTool(params.name, params.arguments === undefined ? {} : params.arguments, { runAPI, env, flags, cwd, fetch });
     if (method?.startsWith('notifications/')) return undefined;
     if (id === undefined) return undefined;
     throw Object.assign(new Error(`Method not found: ${method}`), { code: -32601 });

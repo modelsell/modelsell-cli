@@ -1,8 +1,11 @@
+import { VERSION } from './version.js';
+import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { applyConfiguration, DEFAULT_BASE_URL, DEFAULT_TARGETS, getDefaultModel } from './config-writer.js';
-import { API_COMMANDS, API_HELP, runAPI } from './api-cli.js';
-import { loadAgentCatalog, recommendModels } from './agent-models.js';
+import { configDir, normalizeBase, readJSON } from './api/config.js';
+import { API_COMMANDS, API_HELP, hiddenKey, runAPI } from './api-cli.js';
+import { AgentAccessError, loadAgentCatalog, recommendModels } from './agent-models.js';
 
 const TRANSLATIONS = {
   en: {
@@ -10,7 +13,7 @@ const TRANSLATIONS = {
     options: 'Options:',
     targetOption: '--target <list>       codex,claude,gemini,openclaw,opencode,qwen,crush,droid,kimi,workbuddy,codebuddy or all (default: all)',
     baseUrlOption: `--base-url <url>      API base URL (default: ${DEFAULT_BASE_URL})`,
-    apiKeyOption: '--api-key <key>       API key. If omitted, you will be prompted.',
+    apiKeyOption: '--api-key <key>       Prefer the private prompt, or --use-login for the saved origin.',
     modelOption: '--model <model>       Use one model for all selected CLIs',
     codexModelOption: '--codex-model <name>  Model for Codex',
     claudeModelOption: '--claude-model <name> Model for Claude Code',
@@ -52,7 +55,7 @@ const TRANSLATIONS = {
     options: '选项:',
     targetOption: '--target <list>       codex、claude、gemini、openclaw、opencode、qwen、crush、droid、kimi、workbuddy、codebuddy 或 all（默认: all）',
     baseUrlOption: `--base-url <url>      API 基础 URL（默认: ${DEFAULT_BASE_URL}）`,
-    apiKeyOption: '--api-key <key>       API 密钥。未提供时会提示输入。',
+    apiKeyOption: '--api-key <key>       建议在隐藏输入框填写，或用 --use-login 复用同一地址的登录。',
     modelOption: '--model <model>       为所有选中的 CLI 使用同一个模型',
     codexModelOption: '--codex-model <name>  Codex 使用的模型',
     claudeModelOption: '--claude-model <name> Claude Code 使用的模型',
@@ -116,7 +119,7 @@ ${API_HELP}`.trim();
 
 export async function run(argv = process.argv.slice(2), env = process.env, io = {}) {
   if (API_COMMANDS.has(argv[0])) return runAPI(argv, env, io);
-  if (argv[0] === '--version') { writeLine(io, '0.5.0'); return 0; }
+  if (argv[0] === '--version') { writeLine(io, VERSION); return 0; }
   const t = getTranslations(env);
   const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'configure';
   const args = argv[0] && !argv[0].startsWith('-') ? argv.slice(1) : argv;
@@ -132,9 +135,13 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
     throw new Error(`${t.unknownCommand}: ${command}\n\n${help}`);
   }
 
-  const interactive = !flags.yes || !flags.apiKey;
-  const rl = interactive && !io.question ? createInterface({ input, output }) : null;
-  const question = io.question ?? rl?.question.bind(rl);
+  const interactive = !flags.yes;
+  let rl;
+  // No readline terminal may be attached while the secret is entered.
+  const question = io.question ?? (interactive ? async prompt => {
+    rl ||= createInterface({ input, output });
+    return rl.question(prompt);
+  } : undefined);
 
   try {
     if (question) {
@@ -144,21 +151,33 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
     const targets = flags.target
       ? parseTargets(flags.target, t)
       : await chooseTargets(question, io, t);
-    const baseUrl = flags.baseUrl || (question && !flags.yes
-      ? await askWithDefault(question, t.baseUrlPrompt, DEFAULT_BASE_URL)
-      : DEFAULT_BASE_URL);
-    const apiKey = flags.apiKey || env.MODELSELL_API_KEY || await askRequired(question, io, t.apiKeyPrompt, t);
+    if (flags.useLogin && (flags.apiKey || env.MODELSELL_API_KEY)) throw new Error('Choose one credential source. Unset MODELSELL_API_KEY to use --use-login.');
+    const saved = flags.useLogin ? await readJSON(path.join(configDir(env), 'credentials.json'), {}) : {};
+    const defaultBase = env.MODELSELL_BASE_URL || saved.baseUrl || DEFAULT_BASE_URL;
+    const baseUrl = normalizeBase(flags.baseUrl || (question && !flags.yes
+      ? await askWithDefault(question, t.baseUrlPrompt, defaultBase)
+      : defaultBase));
+    if (flags.useLogin && (!saved.apiKey || saved.baseUrl !== baseUrl)) throw new Error('No saved login for this origin. Use modelsell login privately.');
+    let apiKey = flags.apiKey || env.MODELSELL_API_KEY || saved.apiKey;
+    if (!apiKey && !io.question && interactive) {
+      rl?.close(); rl = undefined;
+      apiKey = await hiddenKey(input, process.stderr);
+    } else if (!apiKey) apiKey = await askRequired(question, io, t.apiKeyPrompt, t);
+    if (!apiKey || /\s/.test(apiKey)) throw new Error('A single API key is required.');
     const models = {};
     // Defaults follow the live catalog (and the key's model list) so new releases need no CLI update.
     let recommendations;
     try { recommendations = recommendModels(await loadAgentCatalog({ baseUrl, apiKey, fetch: io.fetch })); }
-    catch { recommendations = recommendModels(); writeLine(io, t.catalogFallback); }
+    catch (error) {
+      if (error instanceof AgentAccessError || flags.useLogin) throw error;
+      recommendations = recommendModels(); writeLine(io, t.catalogFallback);
+    }
 
     for (const target of targets) {
-      if (target === 'openclaw') continue;
       const flagName = `${target}Model`;
       const defaultModel = flags.model || flags[flagName] || getDefaultModel(target, recommendations);
-      models[target] = flags[flagName] || flags.model || (question && !flags.yes
+      if (!defaultModel) throw new Error('No compatible authorized model for ' + displayName(target) + '. Check the key scope and protocol.');
+      models[target] = flags[flagName] || flags.model || (question && !flags.yes && target !== 'openclaw'
         ? await askWithDefault(question, `${displayName(target)} ${t.modelSuffix}`, defaultModel)
         : defaultModel);
     }
@@ -217,10 +236,17 @@ function parseArgs(args, t) {
     const arg = args[index];
     if (arg === '-h' || arg === '--help') {
       flags.help = true;
+    } else if (arg === '--use-login') {
+      flags.useLogin = true;
     } else if (arg === '--yes' || arg === '-y') {
       flags.yes = true;
     } else if (arg.startsWith('--')) {
-      const [rawKey, inlineValue] = arg.slice(2).split('=', 2);
+      const separator = arg.indexOf('=');
+      const rawKey = arg.slice(2, separator < 0 ? undefined : separator);
+      const inlineValue = separator < 0 ? undefined : arg.slice(separator + 1);
+      if (!['target', 'api-key', 'base-url', 'model', ...DEFAULT_TARGETS.map(target => target + '-model')].includes(rawKey)) {
+        throw new Error(`${t.unexpectedArgument}: --${rawKey}`);
+      }
       const key = toCamelCase(rawKey);
       const value = inlineValue ?? args[index + 1];
       if (inlineValue === undefined) index += 1;
@@ -238,6 +264,7 @@ function parseArgs(args, t) {
 function parseTargets(value = 'all', t = TRANSLATIONS.en) {
   if (value === 'all') return DEFAULT_TARGETS;
   const targets = value.split(',').map((target) => target.trim()).filter(Boolean);
+  if (!targets.length) throw new Error(t.chooseInvalid);
   const unsupported = targets.filter((target) => !DEFAULT_TARGETS.includes(target));
   if (unsupported.length) {
     throw new Error(`${t.unsupportedTarget}: ${unsupported.join(', ')}`);

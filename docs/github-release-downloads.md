@@ -1,6 +1,6 @@
 # GitHub Release Downloads
 
-Current release: `v0.5.0`. Source code is licensed under MIT.
+This source tree targets `v0.6.0`. Check the [published releases](https://github.com/modelsell/modelsell-cli/releases) and npm before using these links. Source code is licensed under MIT.
 
 ## Latest URLs
 
@@ -10,24 +10,26 @@ Current release: `v0.5.0`. Source code is licensed under MIT.
 - Linux x64: https://github.com/modelsell/modelsell-cli/releases/latest/download/modelsell-linux-x64
 - Windows x64: https://github.com/modelsell/modelsell-cli/releases/latest/download/modelsell-win-x64.exe
 
-## Versioned URLs
+## Versioned URLs after publication
 
-- macOS Apple Silicon: https://github.com/modelsell/modelsell-cli/releases/download/v0.5.0/modelsell-darwin-arm64
-- macOS Intel: https://github.com/modelsell/modelsell-cli/releases/download/v0.5.0/modelsell-darwin-x64
-- Linux ARM64: https://github.com/modelsell/modelsell-cli/releases/download/v0.5.0/modelsell-linux-arm64
-- Linux x64: https://github.com/modelsell/modelsell-cli/releases/download/v0.5.0/modelsell-linux-x64
-- Windows x64: https://github.com/modelsell/modelsell-cli/releases/download/v0.5.0/modelsell-win-x64.exe
-- npm package: https://github.com/modelsell/modelsell-cli/releases/download/v0.5.0/modelsell-cli-0.5.0.tgz
-- SHA256 checksums: https://github.com/modelsell/modelsell-cli/releases/download/v0.5.0/SHA256SUMS
+- macOS Apple Silicon: https://github.com/modelsell/modelsell-cli/releases/download/v0.6.0/modelsell-darwin-arm64
+- macOS Intel: https://github.com/modelsell/modelsell-cli/releases/download/v0.6.0/modelsell-darwin-x64
+- Linux ARM64: https://github.com/modelsell/modelsell-cli/releases/download/v0.6.0/modelsell-linux-arm64
+- Linux x64: https://github.com/modelsell/modelsell-cli/releases/download/v0.6.0/modelsell-linux-x64
+- Windows x64: https://github.com/modelsell/modelsell-cli/releases/download/v0.6.0/modelsell-win-x64.exe
+- npm package: https://github.com/modelsell/modelsell-cli/releases/download/v0.6.0/modelsell-cli-0.6.0.tgz
+- SHA256 checksums: https://github.com/modelsell/modelsell-cli/releases/download/v0.6.0/SHA256SUMS
 
 ## Release Command
 
-After GitHub credentials are configured:
+Validate the checkout before creating a release. Run `npm test` and `node scripts/check-catalog.mjs /path/to/pricing.json` with a public snapshot of `GET /api/pricing`. The latter only checks request shapes. It does not submit model requests.
+
+After release approval, run these commands from the reviewed release commit.
 
 ```sh
-git tag v0.5.0
+git tag v0.6.0
 git push origin main
-git push origin v0.5.0
+git push origin v0.6.0
 ```
 
 The release workflow tests and builds the tagged source, then uploads all five

@@ -1,5 +1,6 @@
 import { createInterface } from 'node:readline';
 import WebSocket from 'ws';
+import { apiURL } from './client.js';
 
 export async function consumeSSE(response, { json, write }) {
   let buffer = '', terminal = false;
@@ -33,13 +34,12 @@ export async function consumeSSE(response, { json, write }) {
 }
 
 // JSONL bridge: audio buffers, tools and session configuration remain native events.
-export async function realtime(client, model, { stdin, write, signal, headers = {} }) {
+export async function realtime(client, model, { stdin, write, signal, headers = {}, route, beta = true }) {
   if (!client.apiKey) throw new Error('Set MODELSELL_API_KEY or run modelsell login.');
-  const url = new URL(client.baseUrl + '/v1/realtime');
+  const url = apiURL(client.baseUrl, route || '/v1/realtime?model=' + encodeURIComponent(model));
   url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-  url.searchParams.set('model', model);
   await new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { headers: { ...headers, Authorization: `Bearer ${client.apiKey}`, 'OpenAI-Beta': 'realtime=v1' }, followRedirects: false, handshakeTimeout: client.timeout });
+    const ws = new WebSocket(url, { headers: { ...headers, Authorization: `Bearer ${client.apiKey}`, ...(beta ? { 'OpenAI-Beta': 'realtime=v1' } : {}) }, followRedirects: false, handshakeTimeout: client.timeout });
     let lines, failure;
     const abort = () => { failure = new Error('Realtime session cancelled.'); ws.terminate(); };
     const timer = setTimeout(() => { failure = new Error('Realtime session timeout.'); ws.terminate(); }, client.timeout);

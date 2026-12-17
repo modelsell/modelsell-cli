@@ -1,3 +1,33 @@
+export const discoveryHeader = { 'X-ModelSell-Discovery': 'agent-v1' };
+
+// Always start with authenticated IDs. On a gateway with agent-v1 hints,
+// never merge endpoints from a different supplier back into that list.
+export function scopedModels(pricing, allowed) {
+  if (!Array.isArray(allowed?.data) || allowed.success === false) throw new Error('Invalid authorized model list.');
+  const byId = new Map(pricing.data.map(m => [m.model_name, m]));
+  const hints = allowed.agent_catalog;
+  if (hints !== undefined && (!hints || typeof hints !== 'object' || Array.isArray(hints))) throw new Error('Invalid agent catalog.');
+  return allowed.data.map(row => {
+    if (typeof row?.id !== 'string' || !row.id) throw new Error('Invalid authorized model ID.');
+    const model = { ...row, ...byId.get(row.id), id: row.id };
+    const hint = hints && Object.hasOwn(hints, row.id) ? hints[row.id] : null;
+    if (!hints) return { ...model, protocol_scope: 'catalog' };
+    // A partial scoped response must not revive supplier-wide defaults.
+    if (!hint) return { ...model, supported_endpoint_types: [], supported_endpoints: {},
+      protocol_scope: 'key-groups', rate_scenarios: [] };
+    if (!Array.isArray(hint.endpoints) || !hint.endpoints.every(t => typeof t === 'string' && t)
+      || !Array.isArray(hint.rates) || (hint.catalog_only != null && (!Array.isArray(hint.catalog_only)
+        || !hint.catalog_only.every(t => hint.endpoints.includes(t))))) throw new Error('Invalid agent discovery hints.');
+    for (const key of ['category', 'input_modalities', 'output_modalities', 'capabilities', 'context_length', 'max_output_tokens']) {
+      if (Object.hasOwn(hint, key)) model[key] = hint[key];
+    }
+    const endpoints = hint.endpoints;
+    const explicit = Object.entries(model.supported_endpoints || {}).filter(([type]) => endpoints.includes(type));
+    return { ...model, supported_endpoint_types: endpoints, supported_endpoints: Object.fromEntries(explicit),
+      protocol_scope: 'key-groups', catalog_only: hint.catalog_only || [], rate_scenarios: hint.rates };
+  });
+}
+
 export async function catalog(client, { all = false } = {}) {
   let pricing;
   try { pricing = await client.request('/api/pricing', { auth: false }); }
@@ -9,13 +39,11 @@ export async function catalog(client, { all = false } = {}) {
   let models = pricing.data.map(m => ({ ...m, id: m.model_name }));
   let scope = 'public';
   if (client.apiKey && !all) {
-    const allowed = await client.request('/v1/models');
-    if (!Array.isArray(allowed.data)) throw new Error('Invalid authorized model list.');
-    const byId = new Map(models.map(m => [m.id, m]));
-    models = allowed.data.map(m => ({ ...m, ...byId.get(m.id), id: m.id }));
+    const allowed = await client.request('/v1/models', { headers: discoveryHeader });
+    models = scopedModels(pricing, allowed);
     scope = 'api-key';
   }
-  return { models, endpoints: pricing.supported_endpoint || {}, scope, ...(pricing.warning ? { warning: pricing.warning } : {}) };
+  return { models, featured: new Set(pricing.featured_model_names || []), endpoints: pricing.supported_endpoint || {}, scope, ...(pricing.warning ? { warning: pricing.warning } : {}) };
 }
 
 // A token-light view for agents; the full metadata is still available without --compact.
@@ -26,6 +54,8 @@ export function summarizeModel(m) {
     id: m.id,
     category: m.category,
     endpoints: m.supported_endpoint_types,
+    protocol_scope: m.protocol_scope,
+    catalog_only: m.catalog_only,
     input: m.input_modalities,
     output: m.output_modalities,
     capabilities: m.capabilities,

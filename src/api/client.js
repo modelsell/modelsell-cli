@@ -1,3 +1,4 @@
+import { VERSION } from '../version.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 export class APIError extends Error {
@@ -52,7 +53,7 @@ export class Client {
     try {
       const response = await this.fetch(url, {
         method, body, redirect: 'error', signal: controller.signal,
-        headers: { 'User-Agent': 'modelsell-cli/0.5.0', ...(typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}), ...headers, ...(auth ? { Authorization: `Bearer ${this.apiKey}` } : {}) }
+        headers: { 'User-Agent': `modelsell-cli/${VERSION}`, ...(typeof body === 'string' ? { 'Content-Type': 'application/json' } : {}), ...headers, ...(auth ? { Authorization: `Bearer ${this.apiKey}` } : {}) }
       });
       if (!response.ok) {
         const text = await response.text();

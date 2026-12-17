@@ -1,8 +1,6 @@
 # ModelSell CLI 模型调用指南
 
-0.2.0 在原有 Agent 配置功能上增加模型调用命令。直接运行 `modelsell`、
-`modelsell configure` 或 `modelsell config` 仍然使用原来的配置流程。
-新命令不会修改 Claude Code、Codex、Gemini CLI 或 OpenClaw 的配置。
+`modelsell agent` 显示接入计划，指定 `--install` 才会注册客户端工具。单独运行 `modelsell`、`modelsell configure` 或 `modelsell config` 会进入模型供应商配置流程。
 
 ## 安装
 
@@ -14,7 +12,7 @@ npm install -g modelsell-cli
 modelsell --version
 ```
 
-这是 GitHub 托管的 npm 格式包；不要使用尚未发布到 npm 注册中心的包名安装命令。
+核对本机版本。npm 和 GitHub 的发布版本可能晚于源码，需试用 0.6.0 新功能时可使用本地安装包。
 
 ### 从源码安装
 
@@ -27,8 +25,41 @@ modelsell --version
 ```
 
 也可直接运行 `node bin/modelsell.js`，或使用 `npm run build` 生成的独立程序。
-打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.5.0.tgz` 安装。
+打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.6.0.tgz` 安装。
 发布文件同时提供 `SHA256SUMS`，可用于核对下载完整性。
+
+### 从一句话开始
+
+> 请阅读 https://modelsell.com/agent.md ，给当前 Agent 接入 ModelSell，保留主模型，引导我私下登录，按任务挑选授权模型，先预览请求。
+
+[工具接入目录](https://modelsell.com/zh/agent-tools)收录本地 MCP、按站点启用的远程 MCP、主模型配置、手动 API 和 Python SDK 接入。通过 `modelsell agent --json` 获取当前版本的完整列表，`install_supported` 表示 CLI 是否可以代为登记本地服务。以下命令适用于 0.6.0 及以上版本。先用 `modelsell --version` 核对版本。旧版可手动注册 `modelsell mcp`。
+
+```sh
+modelsell agent --json
+modelsell agent claude --json
+modelsell agent openai-agents-sdk --read-only --json
+modelsell agent codex --install --read-only
+modelsell login
+modelsell status --json
+modelsell models --type text --compact --json
+modelsell recommend coding --input-tokens 1000 --output-tokens 300 --json
+modelsell estimate MODEL_ID --input-tokens 1000 --output-tokens 300 --json
+modelsell run MODEL_ID -p "Hello" --dry-run --json
+```
+
+上例只给 Codex 注册只读工具。要给 Claude Code 或 WorkBuddy 注册，请将 `codex` 改为 `claude` 或 `workbuddy`。不加 `--install` 只显示计划。首次注册时省略 `--read-only` 会开放可计费的请求工具。已有不同配置时请在客户端审阅后调整。
+
+检查 `authenticated: true`、`scope: "api-key"`，把示例中的 `MODEL_ID` 换成该列表中的文本模型 ID。首次设置以 `submit: false` 为终点。变更默认供应商才需要 `configure`。MCP 输入里的 `@` 按文字处理，文件通过 `files` 显式指定。
+
+## 按需选择模型
+
+`recommend` 识别 `text`、`coding`、`image`、`image-edit`、`video`、`image-to-video`、`reference-to-video`、`speech`、`music`、`transcription`、`embeddings`、`rerank` 和 `3d`。例如 `modelsell recommend 图生视频 --modality image --limit 3 --json`。优先看任务协议用 `--priority fit`，看站内推荐用 `--priority featured`，按可比的估算上限排序用 `--priority cost`。
+
+按量模型要提供每次的 `--input-tokens`、`--output-tokens`，按次或按图模型用 `--quantity`。动态计费、缺少费率或参数时，`estimated_usd` 为 `null`。设置 `--budget-usd` 会移除价格未知和超出估算预算的候选。它只用于筛选，实际费用仍取决于分组、供应商、缓存和用量。需要硬性限额时，在控制台配置专用 Key 额度。用 `modelsell quota --json` 核对 Key 的服务器额度。
+
+支持 `agent-v1` 的网关会返回符合工作区和 Key 规则的接口与分组估价。请核对 `protocol_scope` 和 `catalog_only`。仅在目录里出现的原生协议需要再查实际文档。`basis: eligible-group-rates` 会给出 `estimated_range_usd`，预算筛选用上限。旧网关返回的 `public-base-rate` 只用于公开基础价参考。无法估算时应保留未知状态。
+
+远程客户端可以参考[浏览器授权](https://modelsell.com/zh/docs/apps/modelsell-cli/remote-mcp)，先核对站点的服务发现结果。MCP 远程服务与本地命令独立，客户端无需传递本机 Key。
 
 ## 登录与发现模型
 
@@ -241,7 +272,5 @@ Skill 默认写入当前项目的 `.agents/skills/modelsell/SKILL.md` 和
 
 本地测试覆盖协议请求、显式零值、权限目录、SSE、WebSocket、文件上传和下载、
 任务轮询/恢复、失败/超时、凭据保存与原有 Agent 配置。
-2026-09-27 通过线上只读接口取得 198 个公开模型，全部能解析到 CLI 协议入口；
-其中实时模型使用 `realtime`，其余使用 `run` 或原生请求。
-这不表示已经对 198 个模型逐个完成付费生成。供应商实际参数支持、Key 分组权限和
+用 `node scripts/check-catalog.mjs pricing.json` 离线检查 `/api/pricing` 快照里每个模型的默认入口和全部声明协议。实时模型使用 `realtime`，其余使用 `run` 或原生请求。此检查只验证请求构造和路径。供应商实际参数支持、Key 分组权限和
 生成结果质量仍需使用目标账户做真实调用验证。

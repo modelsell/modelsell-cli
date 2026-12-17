@@ -1,3 +1,5 @@
+import { bindPath, nativeOptions, preferredNative, validateNative } from './native.js';
+
 const field = (type, description, required = false) => ({ type, description, ...(required ? { required } : {}) });
 const text = field('string', 'Text prompt');
 const messages = field('array', 'Messages including text, tools, images or audio', true);
@@ -32,14 +34,16 @@ export const protocols = {
   kling: def('/v1/video/generations', videoFields, { fetch_path: '/v1/video/generations/{task_id}' }),
   suno: def('/suno/submit/music', { prompt: text, gpt_description_prompt: text, mv: text, title: text, tags: text, make_instrumental: field('boolean', 'Instrumental only') }, { fetch_path: '/suno/fetch/{task_id}', noModel: true }),
   midjourney: def('/mj/submit/imagine', { prompt: text, base64Array: field('array', 'Reference image data URIs'), taskId: text, customId: text }, { fetch_path: '/mj/task/{task_id}/fetch', noModel: true }),
-  realtime: def('/v1/realtime', {}, { websocket: true })
+  realtime: def('/v1/realtime?model={model}', {}, { websocket: true, method: 'GET' })
 };
 
 export function chooseProtocol(model, entry = {}) {
   if (model.startsWith('suno_')) return 'suno';
   if (model.startsWith('mj_')) return 'midjourney';
-  if (/realtime/i.test(model)) return 'realtime';
   const types = entry.supported_endpoint_types || [];
+  const native = preferredNative(types);
+  if (native) return native;
+  if (/realtime/i.test(model)) return 'realtime';
   const specific = types.find(t => !['openai', 'anthropic', 'gemini', 'openai-response', 'openai-response-compact'].includes(t));
   if (specific) return specific;
   if (entry.category === 'video') return 'openai-video';
@@ -49,7 +53,7 @@ export function chooseProtocol(model, entry = {}) {
   if (/^mimo-/i.test(model)) return 'openai';
   if (/^(tts-|gpt-.*-tts)/i.test(model)) return 'speech';
   if (/whisper|transcribe/i.test(model)) return 'transcription';
-  if (entry.category === 'image') return 'image-generation';
+  if (entry.category === 'image') return types.includes('gemini') && !types.includes('openai') ? 'gemini' : 'image-generation';
   if (types.includes('openai-response') && !types.includes('openai')) return 'openai-response';
   if (types.includes('openai')) return 'openai';
   return types[0] || null;
@@ -64,15 +68,21 @@ export function resolveProtocol(model, entry, endpointMap, selected) {
   if (!builtin && !advertised) throw new Error(`Unknown endpoint ${type}. Use modelsell endpoints or --path /native/path.`);
   const live = typeof advertised === 'string' ? { path: advertised } : (advertised || {});
   const config = live.config || {};
-  const result = { ...builtin, ...live, type,
+  const native = nativeOptions(type, config.submit_path || live.path || builtin?.path || '');
+  const result = { ...builtin, ...live, ...native, type,
     path: type === 'kling' ? builtin.path : config.submit_path || live.path || builtin?.path,
     fetch_path: config.fetch_path || builtin?.fetch_path,
     fetch_method: config.fetch_method || 'GET',
-    parameters: { ...builtin?.parameters, ...config.parameters },
+    parameters: { ...builtin?.parameters, ...native.parameters, ...config.parameters },
     schema_source: config.parameters ? 'live-endpoint-metadata' : 'protocol-defaults',
     ...(live.docs_url ? { docs_url: live.docs_url } : {})
   };
   if (type === 'seedance2-native-video') delete result.parameters.prompt;
+  if (type === 'transcription' || type === 'translation') result.fileField = 'file';
+  if (type === 'openai-image-edit') result.fileField = 'image';
+  if (type === 'gemini-image-generation' && result.path?.includes(':generateContent')) {
+    result.parameters = { ...protocols.gemini.parameters, ...config.parameters };
+  }
   if (type === 'suno' && model.startsWith('suno_')) result.path = `/suno/submit/${encodeURIComponent(model.slice(5))}`;
   if (type === 'midjourney' && model.startsWith('mj_')) {
     const action = model.slice(3);
@@ -91,17 +101,31 @@ export function prepareRequest(protocol, model, input, stream) {
     switch (protocol.type) {
       case 'openai': case 'anthropic': assign('messages', [{ role: 'user', content: prompt }]); break;
       case 'openai-response': case 'embeddings': case 'speech': case 'moderations': assign('input', prompt); break;
+      case 'gemini-image-generation':
+        if (protocol.path.includes(':predict')) assign('instances', [{ prompt }]);
+        else assign('contents', [{ role: 'user', parts: [{ text: prompt }] }]);
+        break;
+      case 'elevenlabs-tts': case 'elevenlabs-tts-stream': case 'elevenlabs-tts-timestamps': case 'elevenlabs-tts-timestamps-stream':
+      case 'elevenlabs-sound-effects': assign('text', prompt); break;
+      case 'elevenlabs-video-to-music': assign('description', prompt); break;
+      case 'gemini-decisions': assign('input', prompt); break;
       case 'gemini': assign('contents', [{ role: 'user', parts: [{ text: prompt }] }]); break;
       case 'gemini-embedding': assign('content', { parts: [{ text: prompt }] }); break;
+      case 'minimax-h3-native': case 'minimax-h3-platform': case 'volcengine-ark-audio-generate':
       case 'seedance2-native-video': assign('content', [{ type: 'text', text: prompt }]); break;
       case 'dashscope.tripo.3d': assign('input', { prompt }); break;
       case 'jina-rerank': assign('query', prompt); break;
       case 'suno': if (model === 'suno_music' && body.custom_mode !== true && body.custom_mode !== 1) assign('gpt_description_prompt', prompt); break;
     }
   }
-  if (body.model !== undefined && body.model !== model) throw new Error('Input model conflicts with the selected model.');
-  if (!protocol.noModel && !protocol.modelInPath) body.model = model;
-  let route = protocol.path.replaceAll('{model}', encodeURIComponent(model));
+  if (body.model !== undefined && body.model !== model && body.model !== protocol.nativeModel) throw new Error('Input model conflicts with the selected model.');
+  if (protocol.modelField) {
+    if (body[protocol.modelField] !== undefined && body[protocol.modelField] !== model) throw new Error('Input model_id conflicts with the selected model.');
+    body[protocol.modelField] = model;
+  }
+  if (!protocol.noModel && !protocol.modelInPath) body.model = protocol.nativeModel || model;
+  else delete body.model;
+  let route = bindPath(protocol.path, model, body);
   if (protocol.type === 'gemini-embedding') body.model = `models/${model}`;
   if (stream) {
     if (protocol.type === 'gemini') route = route.replace(':generateContent', ':streamGenerateContent') + '?alt=sse';
@@ -118,5 +142,6 @@ export function prepareRequest(protocol, model, input, stream) {
     const flexible = ['input', 'system', 'prompt'].includes(key);
     if (!flexible && spec.type && !({ string: typeof value === 'string', boolean: typeof value === 'boolean', integer: Number.isInteger(value), number: typeof value === 'number' && Number.isFinite(value), array: Array.isArray(value), object: value !== null && typeof value === 'object' && !Array.isArray(value) })[spec.type]) throw new Error(`${key} must be ${spec.type}.`);
   }
+  validateNative(protocol, body);
   return { route, body };
 }
