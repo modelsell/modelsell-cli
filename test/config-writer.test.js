@@ -36,7 +36,6 @@ test('writes ModelSell config for Codex while preserving existing TOML settings'
     homeDir: home,
     targets: ['codex'],
     apiKey: 'sk-test',
-    baseUrl: 'https://www.modelsell.com',
     model: 'gpt-5.5',
     authCommand: { command: '/usr/local/bin/modelsell', args: [] }
   });
@@ -49,19 +48,19 @@ test('writes ModelSell config for Codex while preserving existing TOML settings'
   assert.equal(parsed.disable_response_storage, true);
   assert.equal(parsed.model_providers.modelsell.name, 'ModelSell');
   assert.equal(parsed.projects['/tmp/demo'].trust_level, 'trusted');
-  assert.equal(parsed.model_providers.modelsell.base_url, 'https://www.modelsell.com/v1');
+  assert.equal(parsed.model_providers.modelsell.base_url, 'https://api.modelsell.cc/v1');
   assert.equal(parsed.model_providers.modelsell.wire_api, 'responses');
   assert.equal(parsed.model_providers.modelsell.env_key, undefined);
   assert.equal(parsed.model_providers.modelsell.requires_openai_auth, undefined);
   // Codex resolves the key through the auth command; the ChatGPT login is left alone.
   assert.deepEqual(parsed.model_providers.modelsell.auth, {
     command: '/usr/local/bin/modelsell',
-    args: ['auth', 'token', '--base-url', 'https://www.modelsell.com'],
+    args: ['auth', 'token', '--base-url', 'https://api.modelsell.cc'],
     timeout_ms: 10000,
     refresh_interval_ms: 0
   });
   assert.deepEqual(auth, { auth_mode: 'chatgpt' });
-  assert.deepEqual(credentials, { baseUrl: 'https://www.modelsell.com', apiKey: 'sk-test' });
+  assert.deepEqual(credentials, { baseUrl: 'https://api.modelsell.cc', apiKey: 'sk-test' });
 });
 
 test('writes Claude Code settings env without removing unrelated settings', async () => {
@@ -78,7 +77,6 @@ test('writes Claude Code settings env without removing unrelated settings', asyn
     homeDir: home,
     targets: ['claude'],
     apiKey: 'sk-claude',
-    baseUrl: 'https://www.modelsell.com',
     model: 'claude-sonnet-4-6'
   });
 
@@ -86,7 +84,7 @@ test('writes Claude Code settings env without removing unrelated settings', asyn
   assert.equal(settings.theme, 'dark');
   assert.equal(settings.env.EXISTING, '1');
   assert.equal(settings.env.ANTHROPIC_AUTH_TOKEN, 'sk-claude');
-  assert.equal(settings.env.ANTHROPIC_BASE_URL, 'https://www.modelsell.com');
+  assert.equal(settings.env.ANTHROPIC_BASE_URL, 'https://api.modelsell.cc');
   // The old pinned ANTHROPIC_MODEL overrode /model on every launch.
   assert.equal(settings.env.ANTHROPIC_MODEL, undefined);
   assert.equal(settings.model, 'claude-sonnet-4-6');
@@ -103,7 +101,6 @@ test('writes Gemini settings and env file', async () => {
     homeDir: home,
     targets: ['gemini'],
     apiKey: 'sk-gemini',
-    baseUrl: 'https://www.modelsell.com',
     model: 'gemini-3.1-pro-preview'
   });
 
@@ -114,7 +111,7 @@ test('writes Gemini settings and env file', async () => {
   assert.equal(settings.model.name, 'gemini-3.1-pro-preview');
   assert.match(env, /^GEMINI_API_KEY=sk-gemini$/m);
   assert.match(env, /^GEMINI_MODEL=gemini-3.1-pro-preview$/m);
-  assert.match(env, /^GOOGLE_GEMINI_BASE_URL=https:\/\/www\.modelsell\.com$/m);
+  assert.match(env, /^GOOGLE_GEMINI_BASE_URL=https:\/\/api\.modelsell\.cc$/m);
 });
 
 test('writes OpenClaw providers, model routing, and env file while preserving existing config', async () => {
@@ -155,7 +152,6 @@ test('writes OpenClaw providers, model routing, and env file while preserving ex
     homeDir: home,
     targets: ['openclaw'],
     apiKey: 'sk-openclaw',
-    baseUrl: 'https://www.modelsell.com',
     model: 'gpt-5.5'
   });
 
@@ -182,8 +178,8 @@ test('writes OpenClaw providers, model routing, and env file while preserving ex
       { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', input: ['text', 'image'], contextWindow: 1000000, maxTokens: 128000 }
     ]
   });
-  assert.match(env, /^MODELSELL_OPENAI_BASE_URL=https:\/\/www\.modelsell\.com\/v1$/m);
-  assert.match(env, /^MODELSELL_ANTHROPIC_BASE_URL=https:\/\/www\.modelsell\.com$/m);
+  assert.match(env, /^MODELSELL_OPENAI_BASE_URL=https:\/\/api\.modelsell\.cc\/v1$/m);
+  assert.match(env, /^MODELSELL_ANTHROPIC_BASE_URL=https:\/\/api\.modelsell\.cc$/m);
   assert.match(env, /^MODELSELL_API_KEY=sk-openclaw$/m);
 });
 
@@ -201,7 +197,6 @@ test('reads existing OpenClaw JSON config with UTF-8 BOM', async () => {
     homeDir: home,
     targets: ['openclaw'],
     apiKey: 'sk-openclaw',
-    baseUrl: 'https://www.modelsell.com',
     model: 'gpt-5.5'
   });
 
@@ -242,7 +237,7 @@ test('writes Qwen Code model providers without touching other routes', async () 
   const home = await tempHome();
   await mkdir(path.join(home, '.qwen'), { recursive: true });
   await writeFile(path.join(home, '.qwen', 'settings.json'), JSON.stringify({
-    modelProviders: { openai: [{ id: 'mine', baseUrl: 'https://example.com/v1', envKey: 'MINE' }, { id: 'stale', baseUrl: 'https://www.modelsell.com/v1' }] },
+    modelProviders: { openai: [{ id: 'mine', baseUrl: 'https://example.com/v1', envKey: 'MINE' }, { id: 'stale', baseUrl: 'https://api.modelsell.cc/v1' }] },
     env: { MINE: 'x' }
   }), 'utf8');
 
@@ -252,7 +247,7 @@ test('writes Qwen Code model providers without touching other routes', async () 
   assert.deepEqual(settings.modelProviders.openai.map(m => m.id), ['mine', 'gpt-5.6-sol', 'qwen3.7-plus', 'kimi-k3.1-pro']);
   assert.equal(settings.modelProviders.openai[1].wireApi, 'responses');
   assert.equal(settings.modelProviders.openai[2].wireApi, undefined);
-  assert.deepEqual(settings.modelProviders.anthropic.map(m => [m.id, m.baseUrl]), [['claude-sonnet-5-5', 'https://www.modelsell.com'], ['claude-haiku-5-5', 'https://www.modelsell.com']]);
+  assert.deepEqual(settings.modelProviders.anthropic.map(m => [m.id, m.baseUrl]), [['claude-sonnet-5-5', 'https://api.modelsell.cc'], ['claude-haiku-5-5', 'https://api.modelsell.cc']]);
   assert.ok(settings.modelProviders.openai.slice(1).every(m => m.envKey === 'MODELSELL_API_KEY'));
   assert.deepEqual(settings.env, { MINE: 'x', MODELSELL_API_KEY: 'sk-qwen' });
   assert.equal(settings.security.auth.selectedType, 'openai');
@@ -270,7 +265,7 @@ test('writes a replaceable Crush block that reads the key through modelsell', as
   const rc = await readFile(file, 'utf8');
   assert.match(rc, /^permissions allow view\n/);
   assert.equal(rc.match(/>>> modelsell/g).length, 1);
-  assert.match(rc, /provider add modelsell --name ModelSell --type openai-compat --base-url https:\/\/www\.modelsell\.com\/v1 --api-key "\$\('\/opt\/model sell\/modelsell' auth token --base-url https:\/\/www\.modelsell\.com\)"/);
+  assert.match(rc, /provider add modelsell --name ModelSell --type openai-compat --base-url https:\/\/api\.modelsell\.cc\/v1 --api-key "\$\('\/opt\/model sell\/modelsell' auth token --base-url https:\/\/api\.modelsell\.cc\)"/);
   assert.match(rc, /model add modelsell\/qwen3\.7-plus --name 'qwen3\.7-plus \(ModelSell\)' --context-window 1000000 --default-max-tokens 64000/);
   assert.match(rc, /model large modelsell\/gpt-5\.6-sol/);
   assert.match(rc, /model small modelsell\/claude-haiku-5-5/);
@@ -289,11 +284,11 @@ test('writes Droid custom models with a key helper and per-protocol providers', 
   assert.deepEqual(settings.customModels.map(m => m.model), ['local', 'qwen3.7-plus', 'gpt-5.6-sol', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'kimi-k3.1-pro']);
   assert.equal(byId['gpt-5.6-sol'].provider, 'openai');
   assert.equal(byId['claude-sonnet-5-5'].provider, 'anthropic');
-  assert.equal(byId['claude-sonnet-5-5'].baseUrl, 'https://www.modelsell.com');
+  assert.equal(byId['claude-sonnet-5-5'].baseUrl, 'https://api.modelsell.cc');
   assert.equal(byId['claude-sonnet-5-5'].authMode, 'bearer');
   assert.equal(byId['qwen3.7-plus'].provider, 'generic-chat-completion-api');
   assert.equal(byId['kimi-k3.1-pro'].noImageSupport, false);
-  assert.equal(byId['qwen3.7-plus'].apiKeyHelper, "'/opt/model sell/modelsell' auth token --base-url https://www.modelsell.com");
+  assert.equal(byId['qwen3.7-plus'].apiKeyHelper, "'/opt/model sell/modelsell' auth token --base-url https://api.modelsell.cc");
   assert.equal(byId['qwen3.7-plus'].maxContextLimit, 1000000 - 131072);
   assert.doesNotMatch(JSON.stringify(settings), /sk-droid/);
 });
@@ -314,9 +309,9 @@ test('writes Kimi CLI providers and models and replaces earlier ModelSell models
   assert.equal(config.theme, 'light');
   assert.equal(config.default_model, 'modelsell/kimi-k3.1-pro');
   assert.equal(config.providers['kimi-for-coding'].api_key, 'sk-own');
-  assert.deepEqual(config.providers.modelsell, { type: 'openai_legacy', base_url: 'https://www.modelsell.com/v1', api_key: 'sk-kimi' });
+  assert.deepEqual(config.providers.modelsell, { type: 'openai_legacy', base_url: 'https://api.modelsell.cc/v1', api_key: 'sk-kimi' });
   assert.equal(config.providers['modelsell-responses'].type, 'openai_responses');
-  assert.deepEqual(config.providers['modelsell-anthropic'], { type: 'anthropic', base_url: 'https://www.modelsell.com', api_key: 'sk-kimi' });
+  assert.deepEqual(config.providers['modelsell-anthropic'], { type: 'anthropic', base_url: 'https://api.modelsell.cc', api_key: 'sk-kimi' });
   assert.equal(config.models['modelsell/old'], undefined);
   assert.ok(config.models['kimi-for-coding']);
   assert.deepEqual(config.models['modelsell/kimi-k3.1-pro'], { provider: 'modelsell', model: 'kimi-k3.1-pro', max_context_size: 1048576, capabilities: ['image_in'] });
@@ -329,8 +324,8 @@ test('writes WorkBuddy models.json in the UI array format and keeps the user ent
   const file = path.join(home, '.workbuddy', 'models.json');
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, JSON.stringify([
-    { id: 'gpt-5.6-luna', name: 'luna', vendor: 'Custom', url: 'https://www.modelsell.com/v1/chat/completions', apiKey: 'old' },
-    { id: 'qwen3.7-plus', name: 'stale', vendor: 'Custom', url: 'https://www.modelsell.com/v1/chat/completions', apiKey: 'old' },
+    { id: 'gpt-5.6-luna', name: 'luna', vendor: 'Custom', url: 'https://api.modelsell.cc/v1/chat/completions', apiKey: 'old' },
+    { id: 'qwen3.7-plus', name: 'stale', vendor: 'Custom', url: 'https://api.modelsell.cc/v1/chat/completions', apiKey: 'old' },
     { id: 'local', name: 'Ollama', vendor: 'Custom', url: 'http://localhost:11434/v1/chat/completions' }
   ]), 'utf8');
 
@@ -340,7 +335,7 @@ test('writes WorkBuddy models.json in the UI array format and keeps the user ent
   assert.ok(Array.isArray(models));
   assert.deepEqual(models.map(m => m.id), ['qwen3.7-plus', 'gpt-5.6-sol', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'kimi-k3.1-pro', 'gpt-5.6-luna', 'local']);
   assert.deepEqual(models[0], {
-    id: 'qwen3.7-plus', name: 'qwen3.7-plus (ModelSell)', vendor: 'Custom', url: 'https://www.modelsell.com/v1/chat/completions',
+    id: 'qwen3.7-plus', name: 'qwen3.7-plus (ModelSell)', vendor: 'Custom', url: 'https://api.modelsell.cc/v1/chat/completions',
     apiKey: 'sk-wb', supportsToolCall: true, supportsImages: false, useCustomProtocol: false, maxInputTokens: 1000000, maxOutputTokens: 131072
   });
   assert.equal(models.find(m => m.id === 'gpt-5.6-luna').apiKey, 'old');

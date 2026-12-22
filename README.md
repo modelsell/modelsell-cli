@@ -10,6 +10,8 @@ configure your coding agents with the same CLI.
 [模型调用指南](docs/model-api.md) ·
 [GitHub Releases](https://github.com/modelsell/modelsell-cli/releases/latest)
 
+**v0.6.1** 默认模型请求改用 `https://api.modelsell.cc`，公开模型目录和价格改从 `https://modelsell.cc` 获取。已保存的登录地址保持不变。
+
 **v0.6.0** 新增工具接入计划、MCP 只读模式、授权模型推荐、基础价格估算和 Key 额度查询。
 
 **v0.5.0** 新增腾讯 WorkBuddy、CodeBuddy 一键配置。
@@ -35,7 +37,7 @@ modelsell skill install
 
 Open source under the [MIT License](LICENSE).
 
-Default API base URL: `https://www.modelsell.com`
+Default API base URL: `https://api.modelsell.cc`
 
 ## 中文说明
 
@@ -183,8 +185,9 @@ modelsell run gpt-image-2 -p '清晨海边的小屋，水彩风格' --download .
 
 登录信息默认保存在 `~/.config/modelsell/credentials.json`。自动化环境可注入
 `MODELSELL_API_KEY`，或通过标准输入使用 `modelsell login --key-stdin`。
-API 地址默认为 `https://www.modelsell.com`，可用 `MODELSELL_BASE_URL` 或
-`--base-url` 指定；已保存的 Key 只用于登录时的 API 地址。
+API 地址默认为 `https://api.modelsell.cc`，可用 `MODELSELL_BASE_URL` 或
+`--base-url` 指定。已保存的 Key 只用于登录时的 API 地址。
+使用默认地址时，CLI 从 `https://modelsell.cc/api/pricing` 匿名读取公开模型目录和价格。
 
 ### 视频、音频、3D 与向量
 
@@ -573,9 +576,10 @@ does not grant access.
 
 Credentials default to `~/.config/modelsell/credentials.json`. For automation,
 inject `MODELSELL_API_KEY` or use `modelsell login --key-stdin`.
-The API defaults to `https://www.modelsell.com`; override it with
+The API defaults to `https://api.modelsell.cc`. Override it with
 `MODELSELL_BASE_URL` or `--base-url`. Stored keys are only used with the API
-address they were saved for.
+address they were saved for. With the default API address, the CLI fetches the
+public catalog and pricing from `https://modelsell.cc/api/pricing` without an API key.
 
 ### Video, Audio, 3D, and Embeddings
 

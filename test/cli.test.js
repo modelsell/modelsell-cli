@@ -187,7 +187,7 @@ test('interactive mode shows banner and lets user choose a target by number', as
   assert.match(output.join('\n'), /Select what you want to configure/);
   assert.deepEqual(prompts, [
     'Choose [1]: ',
-    'Base URL [https://www.modelsell.com]: ',
+    'Base URL [https://api.modelsell.cc]: ',
     'API key: ',
     'Gemini CLI model [gemini-3.1-pro-preview]: '
   ]);
@@ -217,7 +217,7 @@ test('interactive mode uses Chinese descriptions and prompts for Chinese locales
   assert.match(output.join('\n'), /请选择要配置的工具/);
   assert.deepEqual(prompts, [
     '请选择 [1]: ',
-    '基础 URL [https://www.modelsell.com]: ',
+    '基础 URL [https://api.modelsell.cc]: ',
     'API 密钥: ',
     'Gemini CLI 模型 [gemini-3.1-pro-preview]: '
   ]);
@@ -248,7 +248,7 @@ test('interactive OpenClaw configuration does not prompt for a single model', as
   assert.equal(code, 0);
   assert.deepEqual(prompts, [
     'Choose [1]: ',
-    'Base URL [https://www.modelsell.com]: ',
+    'Base URL [https://api.modelsell.cc]: ',
     'API key: '
   ]);
   assert.match(output.join('\n'), /OpenClaw/);
@@ -270,12 +270,20 @@ test('renders Gemini-like numbered target menu', () => {
 test('interactive Codex defaults come from the key-scoped live catalog', async () => {
   const home = await tempHome();
   const prompts = [];
+  const requests = [];
   const answers = ['2', '', 'sk-ui', ''];
   await run(['configure'], { HOME: home, NO_COLOR: '1' }, {
-    fetch,
+    fetch: async (url, init) => {
+      requests.push([url.href, new Headers(init.headers).get('authorization')]);
+      return fetch(url);
+    },
     log: () => {},
     question: async prompt => { prompts.push(prompt); return answers.shift() ?? ''; }
   });
+  assert.deepEqual(requests, [
+    ['https://modelsell.cc/api/pricing', null],
+    ['https://api.modelsell.cc/v1/models', 'Bearer sk-ui']
+  ]);
   assert.equal(prompts.at(-1), 'Codex model [gpt-5.5]: ');
 });
 
@@ -285,6 +293,6 @@ test('configures OpenCode with the ModelSell provider', async () => {
   const config = JSON.parse(await readFile(path.join(home, '.config', 'opencode', 'opencode.json'), 'utf8'));
   assert.equal(config.model, 'modelsell/gpt-5.5');
   assert.equal(config.provider.modelsell.npm, '@ai-sdk/openai-compatible');
-  assert.equal(config.provider.modelsell.options.baseURL, 'https://www.modelsell.com/v1');
+  assert.equal(config.provider.modelsell.options.baseURL, 'https://api.modelsell.cc/v1');
   assert.deepEqual(config.provider.modelsell.models['glm-5.1'].limit, { context: 204800, output: 128000 });
 });

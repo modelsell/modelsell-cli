@@ -300,6 +300,13 @@ test('redirects and absolute paths cannot receive API credentials', async t => {
   assert.equal((await f.invoke(['request', '/v1/models', '-H', 'Authorization:Bearer other', '--json'])).code, 1);
 });
 
+test('status defaults to the ModelSell API when no base URL is configured', async t => {
+  const f = await fixture(t);
+  const status = await f.invoke(['status', '--json'], { MODELSELL_BASE_URL: '', MODELSELL_API_KEY: '' });
+  assert.equal(status.code, 0);
+  assert.equal(status.json.base_url, 'https://api.modelsell.cc');
+});
+
 test('login uses stdin, validates live, stores private credentials; origin changes do not reuse them', async t => {
   const f = await fixture(t);
   const login = await f.invoke(['login', '--key-stdin', '--json'], { MODELSELL_API_KEY: '' }, 'sk-private\n');
@@ -307,7 +314,8 @@ test('login uses stdin, validates live, stores private credentials; origin chang
   assert(!login.out.includes('sk-private'));
   const file = path.join(f.home, 'config/credentials.json');
   assert.equal((await stat(file)).mode & 0o777, 0o600);
-  const status = await f.invoke(['status', '--json'], { MODELSELL_API_KEY: '' });
+  const status = await f.invoke(['status', '--json'], { MODELSELL_BASE_URL: '', MODELSELL_API_KEY: '' });
+  assert.equal(status.json.base_url, f.base);
   assert.equal(status.json.authenticated, true);
   const other = await f.invoke(['status', '--base-url', 'https://other.example', '--json'], { MODELSELL_API_KEY: '' });
   assert.equal(other.json.authenticated, false);

@@ -84,6 +84,14 @@ test('MCP server lists tools and runs models through the CLI without exposing th
   const listed = JSON.parse(r[3].result.content[0].text);
   assert.deepEqual(listed.models.map(m => m.id), ['chat', 'clip']);
   assert.equal(listed.models[0].billing_expr, undefined);
+  for (const { url, init } of calls) {
+    if (new URL(url).pathname === '/api/pricing') {
+      assert.equal(url, 'https://modelsell.cc/api/pricing');
+      assert.equal(new Headers(init.headers).has('authorization'), false);
+    } else {
+      assert.equal(new URL(url).origin, 'https://api.modelsell.cc');
+    }
+  }
   const chat = calls.find(c => c.url.endsWith('/v1/chat/completions'));
   assert.deepEqual(JSON.parse(chat.init.body), { temperature: 0, messages: [{ role: 'user', content: '-starts with a dash' }], model: 'chat' });
   assert.equal(JSON.parse(r[4].result.content[0].text).response.choices[0].message.content, 'hi there');

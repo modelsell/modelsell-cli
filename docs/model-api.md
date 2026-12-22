@@ -12,7 +12,7 @@ npm install -g modelsell-cli
 modelsell --version
 ```
 
-核对本机版本。npm 和 GitHub 的发布版本可能晚于源码，需试用 0.6.0 新功能时可使用本地安装包。
+核对本机版本。需要切换已保存的登录地址时，请运行 `modelsell login --base-url https://api.modelsell.cc`，按提示输入密钥。
 
 ### 从源码安装
 
@@ -25,7 +25,7 @@ modelsell --version
 ```
 
 也可直接运行 `node bin/modelsell.js`，或使用 `npm run build` 生成的独立程序。
-打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.6.0.tgz` 安装。
+打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.6.1.tgz` 安装。
 发布文件同时提供 `SHA256SUMS`，可用于核对下载完整性。
 
 ### 从一句话开始
@@ -76,11 +76,13 @@ modelsell schema gpt-image-2 --json
 自动化环境使用 `MODELSELL_API_KEY`，也可把密钥通过标准输入传给
 `modelsell login --key-stdin`。不要把真实密钥写进项目文件。
 
-API 地址默认 `https://www.modelsell.com`，可以通过 `MODELSELL_BASE_URL` 或
+API 地址默认 `https://api.modelsell.cc`，可以通过 `MODELSELL_BASE_URL` 或
 `--base-url` 指定；结尾的 `/v1` 会自动去掉。存储的密钥只用于登录时的地址。
 显式设置环境变量密钥时，它用于本次指定的地址。
 
-`models` 实时合并 `/api/pricing` 的元信息和 `/v1/models` 的 Key 可用列表。
+`models` 实时合并公开模型信息和 `/v1/models` 返回的 Key 可用列表。
+使用默认地址时，CLI 从 `https://modelsell.cc/api/pricing` 匿名读取公开模型信息。
+使用其他地址时，CLI 从该地址的 `/api/pricing` 读取公开模型信息。
 登录后默认展示该 Key 的模型；未登录或加 `--all` 时展示公开目录。
 公开目录可见不等于 Key 有权限，实际调用仍由网关执行权限与计费检查。
 `--type` 支持类别、输出模态或端点类型，例如 `video`、`image`、`3d`、`anthropic`。

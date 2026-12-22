@@ -1,4 +1,5 @@
-import { discoveryHeader, scopedModels } from './api/catalog.js';
+import { discoveryHeader, publicPricing, scopedModels } from './api/catalog.js';
+import { Client } from './api/client.js';
 
 // Picks agent defaults from the live ModelSell catalog so new releases are used
 // without shipping a new CLI. Static fallbacks apply when the catalog is unreachable.
@@ -35,19 +36,11 @@ const supports = (model, type) => (model.endpoints || []).includes(type);
 export class AgentAccessError extends Error {}
 
 export async function loadAgentCatalog({ baseUrl, apiKey, fetch = globalThis.fetch, timeout = 8000 }) {
-  const get = async (route, auth) => {
-    const response = await fetch(new URL(baseUrl.replace(/\/+$/, '') + route), {
-      headers: auth ? { ...discoveryHeader, Authorization: `Bearer ${apiKey}` } : {},
-      redirect: 'error',
-      signal: AbortSignal.timeout(timeout)
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
-  };
-  const pricing = await get('/api/pricing', false);
+  const client = new Client({ baseUrl: baseUrl.replace(/\/+$/, ''), apiKey }, { fetch, timeout });
+  const pricing = await publicPricing(client);
   let allowed;
   try {
-    const response = await get('/v1/models', true);
+    const response = await client.request('/v1/models', { headers: discoveryHeader });
     allowed = scopedModels(pricing, response).filter(m => m.model_name);
   } catch {
     throw new AgentAccessError('Unable to verify model access for this API key. Check the service address, key and workspace policy.');

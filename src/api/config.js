@@ -3,6 +3,8 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 
+export const DEFAULT_BASE_URL = 'https://api.modelsell.cc';
+
 export function configDir(env) {
   return env.MODELSELL_CONFIG_DIR || path.join(env.XDG_CONFIG_HOME || path.join(env.HOME || env.USERPROFILE || os.homedir(), '.config'), 'modelsell');
 }
@@ -34,7 +36,7 @@ export async function loadSettings(env, flags, cwd) {
   const stored = await readJSON(path.join(dir, 'credentials.json'), {});
   const project = await readJSON(path.join(cwd, 'modelsell.json'), {});
   // Project files may define aliases, never a credential destination.
-  const baseUrl = normalizeBase(flags['base-url'] || env.MODELSELL_BASE_URL || stored.baseUrl || 'https://www.modelsell.com');
+  const baseUrl = normalizeBase(flags['base-url'] || env.MODELSELL_BASE_URL || stored.baseUrl || DEFAULT_BASE_URL);
   const apiKey = env.MODELSELL_API_KEY || (stored.baseUrl === baseUrl ? stored.apiKey : '') || '';
   return { dir, baseUrl, apiKey, project, stored };
 }

@@ -26,6 +26,7 @@ function check(model, selected) {
   for (const [key, param] of Object.entries(protocol.parameters || {})) {
     if (param.required) body[key] = structuredClone(param.enum?.[0] ?? samples[param.type]);
   }
+  if (protocol.path.includes('{voice_id}')) body.voice_id ??= 'voice1';
   if (protocol.type.endsWith('-reference-to-video')) body.image_urls = ['https://example.org/input.jpg'];
   if (protocol.type.startsWith('elevenlabs-music')) body.prompt = 'music';
   if (protocol.type === 'minimax-h3-native') body.content = [{ type: 'text', text: 'test' }];

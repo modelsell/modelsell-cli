@@ -3,9 +3,9 @@ import { access, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:
 import path from 'node:path';
 import TOML from '@iarna/toml';
 import { recommendModels, routeOf } from './agent-models.js';
-import { configDir, saveJSON } from './api/config.js';
+import { configDir, DEFAULT_BASE_URL, saveJSON } from './api/config.js';
 
-export const DEFAULT_BASE_URL = 'https://www.modelsell.com';
+export { DEFAULT_BASE_URL };
 export const DEFAULT_TARGETS = ['codex', 'claude', 'gemini', 'openclaw', 'opencode', 'qwen', 'crush', 'droid', 'kimi', 'workbuddy', 'codebuddy'];
 
 export function getDefaultModel(target, recommendations = recommendModels()) {

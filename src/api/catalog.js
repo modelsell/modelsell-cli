@@ -1,3 +1,13 @@
+import { Client } from './client.js';
+import { DEFAULT_BASE_URL } from './config.js';
+
+// The model API host does not serve the website's public catalog.
+export function publicPricing({ baseUrl, fetch, timeout, signal }) {
+  const origin = baseUrl === DEFAULT_BASE_URL ? 'https://modelsell.cc' : baseUrl;
+  const client = new Client({ baseUrl: origin }, { fetch, timeout, signal });
+  return client.request('/api/pricing', { auth: false });
+}
+
 export const discoveryHeader = { 'X-ModelSell-Discovery': 'agent-v1' };
 
 // Always start with authenticated IDs. On a gateway with agent-v1 hints,
@@ -30,7 +40,7 @@ export function scopedModels(pricing, allowed) {
 
 export async function catalog(client, { all = false } = {}) {
   let pricing;
-  try { pricing = await client.request('/api/pricing', { auth: false }); }
+  try { pricing = await publicPricing(client); }
   catch (error) {
     if (all || !client.apiKey) throw error;
     pricing = { data: [], supported_endpoint: {}, warning: 'Public metadata unavailable; choose --endpoint to run models without protocol metadata.' };

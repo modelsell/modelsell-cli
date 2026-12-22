@@ -1,10 +1,10 @@
 {
   "name": "modelsell",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Discover and run ModelSell text, image, video, audio, embedding, and 3D models from Codex through the modelsell CLI.",
   "author": {
     "name": "ModelSell",
-    "url": "https://www.modelsell.com"
+    "url": "https://modelsell.cc"
   },
   "homepage": "https://github.com/modelsell/modelsell-cli#readme",
   "repository": "https://github.com/modelsell/modelsell-cli",
@@ -31,7 +31,7 @@
       "Read",
       "Write"
     ],
-    "websiteURL": "https://www.modelsell.com",
+    "websiteURL": "https://modelsell.cc",
     "composerIcon": "./assets/modelsell.svg",
     "logo": "./assets/modelsell.svg",
     "defaultPrompt": [
