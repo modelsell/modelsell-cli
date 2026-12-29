@@ -49,6 +49,70 @@ async function fixture(t) {
   return { env, root, HOME, configure };
 }
 
+test('configure --use-login cannot restore a superseded key or copy it into an Agent', async t => {
+  for (const target of ['claude', 'codex']) {
+    const { env, root, HOME } = await fixture(t);
+    const file = path.join(root, 'credentials.json');
+    await mkdir(root);
+    await writeFile(file, JSON.stringify({ baseUrl: base, apiKey: secret }));
+    const newer = JSON.stringify({ baseUrl: base, apiKey: 'replacement-key' });
+    let out = '';
+    const code = await run(['configure', '--json', '--profile', 'default', '--use-login', '--target', target], env, {
+      fetch: async (url, init) => {
+        if (url.pathname === '/v1/models') await writeFile(file, newer);
+        return fetch(url, init);
+      },
+      log: line => { out += line; }
+    });
+    assert.equal(code, 1, target);
+    assert.doesNotMatch(out, /replacement-key|fixture-never/);
+    assert.equal(await readFile(file, 'utf8'), newer);
+    assert.deepEqual(await readdir(HOME), ['private']);
+    assert.deepEqual(await readdir(root), ['credentials.json']);
+  }
+});
+
+test('an explicit key cannot replace a login created during model validation', async t => {
+  const { env, root, HOME } = await fixture(t);
+  const credentials = path.join(root, 'credentials.json');
+  const newer = JSON.stringify({ baseUrl: base, apiKey: 'fresh-login' });
+  const code = await run(['configure', '--json', '--target', 'codex'], env, {
+    fetch: async (url, init) => {
+      if (url.pathname === '/v1/models') {
+        await mkdir(root);
+        await writeFile(credentials, newer);
+      }
+      return fetch(url, init);
+    }, log() {}
+  });
+  assert.equal(code, 1);
+  assert.deepEqual(await readdir(HOME), ['private']);
+  assert.equal(await readFile(credentials, 'utf8'), newer);
+});
+
+test('a confirmed preview only writes to the files and content that were reviewed', async t => {
+  const { HOME, configure } = await fixture(t);
+  const file = path.join(HOME, '.config/opencode/opencode.json');
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file + 'c', '{}');
+  const args = ['--target', 'opencode'];
+  const plan = await configure(...args, '--dry-run');
+  assert.match(plan.preview_id, /^[a-f0-9]{64}$/);
+  assert.equal(plan.files[0].path, file + 'c');
+  await writeFile(file, '{}');
+  await assert.rejects(configure(...args, '--preview-id', plan.preview_id), /重新预览/);
+  const next = await configure(...args, '--dry-run');
+  assert.equal(next.files[0].path, file);
+  await writeFile(file, '{"theme":"dark"}');
+  await assert.rejects(configure(...args, '--preview-id', next.preview_id), /重新预览/);
+  assert.equal(await readFile(file, 'utf8'), '{"theme":"dark"}');
+  assert.deepEqual((await readdir(path.dirname(file))).sort(), ['opencode.json', 'opencode.jsonc']);
+  const current = await configure(...args, '--dry-run');
+  const result = await configure(...args, '--preview-id', current.preview_id, '--model', current.models.opencode);
+  assert.ok(result.changed);
+  assert.equal(await readFile(file + 'c', 'utf8'), '{}');
+});
+
 test('all eleven targets preview actual file changes, apply once, and undo without touching unrelated files', async t => {
   const { env, root, HOME, configure } = await fixture(t);
   const dir = path.join(HOME, '.claude'), settings = path.join(dir, 'settings.json');
@@ -70,7 +134,7 @@ test('all eleven targets preview actual file changes, apply once, and undo witho
   assert.deepEqual(await readdir(dir), ['settings.json']);
   assert.equal(await readFile(settings, 'utf8'), original);
 
-  const result = await configure('--target', 'all', '--yes');
+  const result = await configure('--target', 'all', '--yes', '--preview-id', preview.preview_id);
   const receipt = path.join(root, 'changes', result.change_id + '.json');
   assert.doesNotMatch(await readFile(receipt, 'utf8'), /old-secret|fixture-never/);
   for (const file of [receipt, ...result.files.flatMap(f => [f.path, f.backup].filter(Boolean))]) {
@@ -101,6 +165,21 @@ test('explicit overrides and interactive answers cannot bypass protocol, tool or
   assert.deepEqual(await readdir(HOME), []);
 });
 
+test('undo cannot restore an old key onto a different login origin', async t => {
+  const { root, configure, env } = await fixture(t);
+  await mkdir(root);
+  const credentials = path.join(root, 'credentials.json');
+  await writeFile(credentials, JSON.stringify({ baseUrl: base, apiKey: 'previous' }));
+  const result = await configure('--target', 'codex');
+  const file = result.files.find(row => row.path.endsWith('config.toml')).path;
+  const original = await readFile(file, 'utf8');
+  const rotated = JSON.stringify({ baseUrl: 'https://other.example', apiKey: secret });
+  await writeFile(credentials, rotated);
+  await assert.rejects(undoChange(result.change_id, { env }), /conflict/);
+  assert.equal(await readFile(file, 'utf8'), original);
+  assert.equal(await readFile(credentials, 'utf8'), rotated);
+});
+
 test('a malformed last target aborts all writes, including backups and credentials', async t => {
   const { HOME, configure } = await fixture(t);
   const dir = path.join(HOME, '.workbuddy');
@@ -129,6 +208,12 @@ test('named profile is pinned even if environment credentials differ and a publi
   assert.deepEqual(count, [base, base]);
   const toml = TOML.parse(await readFile(path.join(HOME, '.codex/config.toml'), 'utf8'));
   assert.deepEqual(toml.model_providers.modelsell.auth.args.slice(-2), ['--profile', 'alpha']);
+  const args = toml.model_providers.modelsell.auth.args;
+  assert.equal(args[args.indexOf('--config-dir') + 1], root);
+  const other = { ...env, MODELSELL_CONFIG_DIR: path.join(HOME, 'another login') };
+  let token = '';
+  assert.equal(await run(args.slice(args.indexOf('auth')), other, { stdout: { write: data => { token += data; } } }), 0);
+  assert.equal(token.trim(), secret);
   for (const name of ['.config/crush/crushrc', '.factory/settings.json']) {
     assert.match(await readFile(path.join(HOME, name), 'utf8'), /--profile alpha/);
   }

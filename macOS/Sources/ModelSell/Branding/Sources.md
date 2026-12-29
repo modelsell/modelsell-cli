@@ -1,0 +1,79 @@
+# Brand assets
+
+These marks identify their respective products. Names, logos and trademarks belong to their owners. LobeHub artwork is distributed under the included [MIT license](LobeHub-MIT.txt).
+
+The app uses local PNG renditions of the source artwork below. The app loads no remote images.
+
+- [ModelSell](https://cdn.modelsp.com/site/af5880d1902a/logo.png) — modelsell.png
+- [Claude Code](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/claudecode-color.svg) — claude-code.png
+- [Codex CLI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/codex-color.svg) — codex-cli.png
+- [WorkBuddy](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/workbuddy-color.svg) — workbuddy.png
+- [Gemini CLI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/geminicli-color.svg) — gemini-cli.png
+- [OpenClaw](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/openclaw-color.svg) — openclaw.png
+- [OpenCode](https://opencode.ai/apple-touch-icon-v3.png) — opencode.png
+- [CodeBuddy](https://download.codebuddy.cn/web/website/5ba8dcd9da77e07d3df16d790a3f01e7301c76aa/assets/logo.svg) — codebuddy.png
+- [Qwen Code](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/qwen-color.svg) — qwen-code.png
+- [Kimi CLI](https://www.kimi.com/pwa-192.png) — kimi-cli.png
+- [Crush](https://crush.charm.land/favicon.ico) — crush.png
+- [Factory Droid](https://docs.factory.ai/favicon.svg) — factory-droid-cli.png
+- [Cursor / Grok Build](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/cursor.svg) — cursor.png
+- [VS Code Copilot](https://code.visualstudio.com/assets/apple-touch-icon.png) — vscode-copilot.png
+- [Cline](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/cline.svg) — cline.png
+- [GitHub Copilot CLI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/githubcopilot.svg) — copilot-cli.png
+- [Claude Desktop](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/claude-color.svg) — claude-desktop.png
+- [Zed](https://raw.githubusercontent.com/zed-industries/zed/HEAD/crates/zed/resources/app-icon.png) — zed.png
+- [TRAE IDE](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/trae-color.svg) — trae.png
+- [Continue](https://raw.githubusercontent.com/continuedev/continue/HEAD/extensions/vscode/media/icon.png) — continue.png
+- [Google Antigravity CLI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/antigravity-color.svg) — antigravity.png
+- [Windsurf / Devin Local](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/windsurf.svg) — windsurf.png
+- [goose](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/goose.svg) — goose.png
+- [Aider](https://aider.chat/assets/icons/apple-touch-icon.png) — aider.png
+- [AionUi](https://raw.githubusercontent.com/iOfficeAI/AionUi/main/resources/icon.png) — aionui.png
+- [Cherry Studio](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/cherrystudio-color.svg) — cherry-studio.png
+- [Hermes Agent](https://raw.githubusercontent.com/NousResearch/hermes-agent/HEAD/apps/desktop/assets/icon.png) — hermes-agent.png
+- [AstrBot](https://astrbot.app/assets/astrbot-mark.svg) — astrbot.png
+- [nanobot](https://raw.githubusercontent.com/HKUDS/nanobot/HEAD/images/nanobot_mark.svg) — nanobot.png
+- [LangBot](https://langbot.app/brand/symbol-light.svg) — langbot.png
+- [Memoh](https://raw.githubusercontent.com/memohai/Memoh/HEAD/apps/web/public/logo.svg) — memoh.png
+- [Pi](https://pi.dev/favicon.svg) — pi-mono.png
+- [Oh My Pi](https://omp.sh/favicon.svg) — oh-my-pi.png
+- [CC Switch](https://raw.githubusercontent.com/farion1231/cc-switch/HEAD/src-tauri/icons/icon.png) — cc-switch.png
+- [FluentRead](https://raw.githubusercontent.com/Bistutu/FluentRead/HEAD/assets/brand/icon-512.png) — fluent-read.png
+- [LunaTranslator](https://image.lunatranslator.org/luna.ico) — luna-translator.png
+- [Kiro](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/kiro-color.svg) — kiro.png
+- [Kilo Code](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/kilocode.svg) — kilo-code.png
+- [JetBrains Junie](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/junie-color.svg) — junie.png
+- [Codex Desktop & IDE](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/codex-color.svg) — codex-desktop.png
+- [Amp](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/amp-color.svg) — amp.png
+- [Warp](https://raw.githubusercontent.com/warpdotdev/warp/HEAD/app/channels/stable/icon/no-padding/512x512.png) — warp.png
+- [JetBrains AI Assistant](https://plugins.jetbrains.com/files/22282/1243439/icon/default.svg) — jetbrains-ai-assistant.png
+- [GitLab Duo](https://about.gitlab.com/images/ico/favicon-192x192.png) — gitlab-duo.png
+- [Grok Build CLI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/grok.svg) — grok-build-cli.png
+- [Auggie CLI](https://augment.gallerycdn.vsassets.io/extensions/augment/vscode-augment/0.906.0/1794265488937/Microsoft.VisualStudio.Services.Icons.Default) — auggie.png
+- [Raycast AI](https://www.raycast.com/favicon-production.png) — raycast.png
+- [Docker Agent](https://github.com/docker.png?size=512) — docker-agent.png
+- [GitHub Copilot cloud agent](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/githubcopilot.svg) — copilot-cloud-agent.png
+- [ChatGPT](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/openai.svg) — chatgpt.png
+- [Claude Web](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/claude-color.svg) — claude-web.png
+- [Claude Cowork](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/claude-color.svg) — claude-cowork.png
+- [Dify](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/dify-color.svg) — dify.png
+- [n8n AI Agent](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/n8n-color.svg) — n8n.png
+- [Open WebUI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/openwebui.svg) — open-webui.png
+- [Coze / 扣子](https://sf-coze-web-cdn.coze.com/obj/coze-web-sg/obric/coze/favicon.1970.png) — coze.png
+- [Qoder IDE](https://img.alicdn.com/imgextra/i4/O1CN01QkSxiCocd3D0prc8_!!6000000008124-2-tps-412-412.png) — qoder.png
+- [Qoder CN](https://img.alicdn.com/imgextra/i4/O1CN01QkSxiCocd3D0prc8_!!6000000008124-2-tps-412-412.png) — qoder-cn.png
+- [Qoder CLI](https://img.alicdn.com/imgextra/i4/O1CN01QkSxiCocd3D0prc8_!!6000000008124-2-tps-412-412.png) — qoder-cli.png
+- [QoderWork](https://img.alicdn.com/imgextra/i3/O1CN01Q5W0GD1C4PqNVYT6S_!!6000000000027-55-tps-128-128.svg) — qoderwork.png
+- [QClaw](https://cdn.qclaw.qq.com/qclaw/website/image/apple-touch-icon.png) — qclaw.png
+- [ZCode](https://zcode.z.ai/favicon-192x192.png?v=20260707-transparent) — zcode.png
+- [Cline CLI](https://cline.bot/assets/branding/favicons/favicon-256x256.png) — cline-cli.png
+- [OpenHands CLI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/openhands-color.svg) — openhands-cli.png
+- [Mistral Vibe CLI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/mistral-color.svg) — mistral-vibe.png
+- [LM Studio](https://lmstudio.ai/assets/marketing/logo-192x192.png) — lm-studio.png
+- [AnythingLLM Desktop](https://anythingllm.com/icon.png?0a59f488e9ddf54c) — anythingllm.png
+- [Jan Desktop & Jan Agent](https://www.jan.ai/_next/static/media/logo-jan.db83c5f0.svg) — jan.png
+- [OpenAI Agents SDK](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/openai.svg) — openai-agents-sdk.png
+- [Claude Agent SDK](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/claude-color.svg) — claude-agent-sdk.png
+- [Google ADK](https://google.github.io/adk-docs/assets/adk-logo.svg) — google-adk.png
+- [LangChain](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/langchain-color.svg) — langchain.png
+- [CrewAI](https://cdn.jsdelivr.net/npm/@lobehub/icons-static-svg@1.107.0/icons/crewai-color.svg) — crewai.png

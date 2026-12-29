@@ -1,5 +1,6 @@
 import { ChangeSet, parseConfig, replaceBlock, setEnvironment, CRUSH_BEGIN, CRUSH_END } from './api/changes.js';
 import path from 'node:path';
+import { agentPaths, providerFile, shellQuote } from './agent-paths.js';
 import TOML from '@iarna/toml';
 import { modelsForTarget, recommendModels, routeOf } from './agent-models.js';
 import { configDir, DEFAULT_BASE_URL } from './api/config.js';
@@ -16,6 +17,9 @@ export function getDefaultModel(target, recommendations = recommendModels()) {
 
 export async function applyConfiguration(options) {
   const normalized = normalizeOptions(options);
+  if (options.expectedLogin) {
+    await normalized.changes.expectLogin(path.join(normalized.configDir, 'credentials.json'), options.expectedLogin);
+  }
   const results = [];
   const writers = {
     codex: configureCodex, claude: configureClaude, gemini: configureGemini, openclaw: configureOpenClaw,
@@ -25,10 +29,11 @@ export async function applyConfiguration(options) {
 
   for (const target of normalized.targets) {
     if (!writers[target]) throw new Error(`Unsupported target: ${target}`);
-    results.push(await writers[target]({ ...normalized, recommendations: modelsForTarget(target, normalized.recommendations) }));
+    const filePath = await providerFile(target, normalized.paths, normalized.changes);
+    results.push(await writers[target]({ ...normalized, filePath, recommendations: modelsForTarget(target, normalized.recommendations) }));
   }
 
-  const summary = await normalized.changes.finish(options.dryRun);
+  const summary = await normalized.changes.finish(options.dryRun, { previewID: options.previewID });
   return { targets: results, ...summary };
 }
 
@@ -54,10 +59,10 @@ function normalizeOptions(options) {
     recommendations: options.recommendations ?? recommendModels(),
     authCommand: options.authCommand ?? defaultAuthCommand(),
     configDir: options.configDir ?? root,
+    rootDir: path.resolve(root),
     profile: options.profile,
     changes: new ChangeSet(root),
-    env: options.env,
-    xdgConfigHome: options.env?.XDG_CONFIG_HOME || path.join(homeDir, '.config')
+    paths: agentPaths(homeDir, options.env)
   };
 }
 
@@ -74,7 +79,7 @@ function defaultAuthCommand() {
 }
 
 async function configureCodex(options) {
-  const filePath = path.join(options.env?.CODEX_HOME || path.join(options.homeDir, '.codex'), 'config.toml');
+  const { filePath } = options;
   const credentialsPath = path.join(options.configDir, 'credentials.json');
 
   const current = await readSettings(options, filePath);
@@ -105,7 +110,7 @@ async function configureCodex(options) {
 }
 
 async function configureClaude(options) {
-  const filePath = path.join(options.env?.CLAUDE_CONFIG_DIR || path.join(options.homeDir, '.claude'), 'settings.json');
+  const { filePath } = options;
 
   const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'claude');
@@ -132,7 +137,7 @@ async function configureClaude(options) {
 
 async function configureGemini(options) {
   const settingsPath = path.join(options.homeDir, '.gemini', 'settings.json');
-  const envPath = path.join(options.homeDir, '.gemini', '.env');
+  const envPath = options.filePath;
 
   const model = pickModel(options, 'gemini');
   const settings = await readSettings(options, settingsPath);
@@ -178,7 +183,7 @@ function providerRef(providers, id) {
 
 async function configureOpenClaw(options) {
   const filePath = path.join(options.homeDir, '.openclaw', 'openclaw.json');
-  const envPath = path.join(options.homeDir, '.openclaw', '.env');
+  const envPath = options.filePath;
 
   const config = await readSettings(options, filePath);
   const providers = openClawProviders(options.recommendations);
@@ -220,10 +225,7 @@ function openClawAgentModelAliases(providers) {
 }
 
 async function configureOpenCode(options) {
-  const dir = path.join(options.homeDir, '.config', 'opencode');
-  const jsonc = path.join(dir, 'opencode.jsonc');
-  let filePath = path.join(dir, 'opencode.json');
-  if (await options.changes.read(filePath) === undefined && await options.changes.read(jsonc) !== undefined) filePath = jsonc;
+  const { filePath } = options;
 
   const config = await readSettings(options, filePath);
   const model = options.models.opencode || options.model || getDefaultModel('opencode', options.recommendations);
@@ -256,11 +258,13 @@ function agentModels(options, model) {
 }
 
 const isModelSellUrl = (url, options) => typeof url === 'string' && stripTrailingSlash(url).replace(/\/v1$/, '') === options.baseUrl;
-const authArgs = options => [...options.authCommand.args, 'auth', 'token', '--base-url', options.baseUrl, ...(options.profile ? ['--profile', options.profile] : [])];
+const authArgs = options => [...options.authCommand.args, 'auth', 'token',
+  ...(options.profile ? ['--config-dir', options.rootDir] : []),
+  '--base-url', options.baseUrl, ...(options.profile ? ['--profile', options.profile] : [])];
 const authCommandLine = options => [options.authCommand.command, ...authArgs(options)].map(shellQuote).join(' ');
 
 async function configureQwen(options) {
-  const filePath = path.join(options.homeDir, '.qwen', 'settings.json');
+  const { filePath } = options;
 
   const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'qwen');
@@ -296,7 +300,7 @@ async function configureQwen(options) {
 
 
 async function configureCrush(options) {
-  const filePath = path.join(options.xdgConfigHome, 'crush', 'crushrc');
+  const { filePath } = options;
 
   const model = pickModel(options, 'crush');
   const models = agentModels(options, model);
@@ -325,7 +329,7 @@ async function configureCrush(options) {
 }
 
 async function configureDroid(options) {
-  const filePath = path.join(options.homeDir, '.factory', 'settings.json');
+  const { filePath } = options;
 
   const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'droid');
@@ -355,7 +359,7 @@ async function configureDroid(options) {
 }
 
 async function configureKimi(options) {
-  const filePath = path.join(options.homeDir, '.kimi', 'config.toml');
+  const { filePath } = options;
 
   const config = await readSettings(options, filePath);
   const model = pickModel(options, 'kimi');
@@ -387,8 +391,7 @@ async function configureKimi(options) {
 // (WORKBUDDY_CONFIG_DIR / CODEBUDDY_CONFIG_DIR override it) and reload it on change. WorkBuddy's
 // UI saves a bare array; CodeBuddy's CLI only reads the { models, availableModels } form.
 async function configureBuddy(options, target) {
-  const envDir = target === 'workbuddy' ? options.env?.WORKBUDDY_CONFIG_DIR : options.env?.CODEBUDDY_CONFIG_DIR;
-  const filePath = path.join(envDir?.trim() || path.join(options.homeDir, `.${target}`), 'models.json');
+  const { filePath } = options;
 
   const current = parseConfig(filePath, await options.changes.read(filePath));
   if (current !== undefined && !Array.isArray(current) && (!isPlainObject(current) ||
@@ -483,9 +486,4 @@ function resolveHomeDir(env) {
 function shellEscapeEnv(value) {
   if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return value;
   return JSON.stringify(value);
-}
-
-function shellQuote(value) {
-  const text = String(value);
-  return /^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }

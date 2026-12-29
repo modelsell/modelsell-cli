@@ -1,9 +1,11 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, open, unlink } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { lstat, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { configDir, profileName } from './config.js';
-import { ChangeSet, parseConfig, readConfig, recordRegistration } from './changes.js';
+import { ChangeSet, editCodexMCP, parseConfig, readConfig, recordRegistration } from './changes.js';
+import { withFileLock } from './file-transaction.js';
 
 const clients = {
   "claude-code": {
@@ -580,16 +582,20 @@ export const AGENT_HELP = `modelsell agent [client] [--json] [--install] [--read
   List clients or print a client-specific plan. No credentials are read for a static plan.
   detect      Inspect known local clients and MCP registrations.
   --installed With --install, add read-only MCP to detected, supported clients only.
-  --dry-run   With --install, inspect the actual registration without writing.
+  --dry-run   With --install or --remove, preview the registration change without writing.
   --profile   Bind an automatic registration to a specific CLI account.
   --install   Explicitly register local MCP in Codex CLI, Claude Code or WorkBuddy.
-              Does not switch the main model. Requires modelsell on PATH.
+              Does not switch the main model. Uses modelsell on PATH unless --bundled.
+  --bundled   With --install, register this packaged CLI by absolute path at user scope.
+  --remove    Remove the selected client's local ModelSell MCP entry. Leaves other servers intact.
+  --registration-id ID  With --remove, require the exact entry seen in detect or --dry-run.
   --read-only Register a server that exposes discovery and preview only.
   Examples:
     modelsell agent codex --json
     modelsell agent workbuddy --install
     modelsell agent openai-agents-sdk --read-only --json
     modelsell agent claude --install --read-only
+    modelsell agent codex --remove --dry-run
   Sign in privately with modelsell login. Do not paste credentials into chat.`;
 
 // Aliases point to an existing guide. They never add automatic installers.
@@ -643,20 +649,35 @@ function clientPlan(slug, readOnly) {
 }
 
 const isMap = value => value && typeof value === 'object' && !Array.isArray(value);
-function validRegistration(server) {
-  if (server?.command !== 'modelsell' || !Array.isArray(server.args) || server.args[0] !== 'mcp' ||
-      server.disabled || server.enabled === false || (server.env && Object.keys(server.env).length)) return null;
+function validRegistration(server, env) {
+  const bundled = Boolean(process.pkg && server?.command === process.execPath && path.isAbsolute(process.execPath));
+  if ((!bundled && server?.command !== 'modelsell') || !Array.isArray(server.args) || server.args[0] !== 'mcp' ||
+      (server.type !== undefined && server.type !== 'stdio') || server.url !== undefined ||
+      (server.disabled !== undefined && server.disabled !== false) || (server.enabled !== undefined && server.enabled !== true) ||
+      (server.env !== undefined && (!isMap(server.env) || Object.keys(server.env).length))) return null;
   const args = server.args.slice(1);
   const read_only = args[0] === '--read-only';
   if (read_only) args.shift();
-  if (!args.length) return { read_only };
+  if (!args.length) return { read_only, bundled };
+  if (bundled && args.length === 4 && args[2] === '--config-dir' && args[3] === path.resolve(configDir(env))) args.splice(2);
   if (args.length === 2 && args[0] === '--profile') {
-    try { return { read_only, profile: profileName(args[1]) }; } catch { /* foreign profile */ }
+    try { return { read_only, bundled, profile: profileName(args[1]) }; } catch { /* foreign profile */ }
   }
   return null;
 }
 
-async function registration(slug, env, cwd) {
+function allowRemoval(source, server) {
+  const { info, keys, raw } = source;
+  if (info.scope === 'project' || Object.keys(server).some(k => !['command','args','env','type','enabled','disabled'].includes(k))) return;
+  if (info.file.endsWith('.toml')) {
+    try { source.afterRemoval = editCodexMCP(info.file, raw); }
+    catch { return; } // e.g. inline table. Don't guess where to cut.
+  }
+  info.removable = true;
+  info.registration_id = createHash('sha256').update(JSON.stringify([info.file, info.scope, keys, server])).digest('hex');
+}
+
+async function registration(slug, env, cwd, preferUser = false) {
   const home = env.HOME || env.USERPROFILE;
   if (!home || !path.isAbsolute(home)) throw new Error('An absolute user home is required.');
   const sources = [];
@@ -671,14 +692,15 @@ async function registration(slug, env, cwd) {
     const config = path.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json');
     sources.push([config, 'local', ['projects', cwd, 'mcpServers']],
       [path.join(cwd, '.mcp.json'), 'project', ['mcpServers']], [config, 'user', ['mcpServers']]);
-  } else return { info: { status: 'unsupported' } };
+  } else return { info: { status: 'unsupported', removable: false } };
 
   const snapshots = new Map();
   let first;
   for (const [file, scope, keys] of sources) {
     if (!snapshots.has(file)) snapshots.set(file, await readConfig(file));
     const raw = snapshots.get(file);
-    const data = raw === undefined ? {} : parseConfig(file, raw);
+    const empty = raw === undefined || (file.endsWith('.toml') && !raw.trim());
+    const data = empty ? {} : parseConfig(file, raw);
     if (!isMap(data)) throw new Error('Expected a configuration object in ' + file);
     let servers = data;
     for (const key of keys) {
@@ -686,12 +708,13 @@ async function registration(slug, env, cwd) {
       servers = servers[key];
       if (!isMap(servers)) throw new Error('Invalid MCP settings. Check ' + file);
     }
-    const info = { file, scope, status: 'missing' };
+    const info = { file, scope, status: 'missing', removable: false };
     const source = { info, raw, data, keys: [...keys, 'modelsell'] };
-    first ??= source;
+    if (!first || (preferUser && scope === 'user')) first = source;
     if (Object.hasOwn(servers, 'modelsell')) {
-      const matched = validRegistration(servers.modelsell);
+      const matched = validRegistration(servers.modelsell, env);
       Object.assign(info, matched ? { status: 'registered', ...matched } : { status: 'conflict' });
+      if (matched) allowRemoval(source, servers.modelsell);
       return source;
     }
   }
@@ -702,32 +725,58 @@ export async function inspectRegistration(slug, env, cwd) {
   return (await registration(slugFor(slug), env, cwd)).info;
 }
 
-async function install(slug, args, env, cwd, run, dryRun, readOnly, profile) {
-  const { info, raw, data } = await registration(slug, env, cwd);
+// The desktop app can register its packaged helper without running a client
+// from PATH. Never copy a command or credential from another configuration.
+async function writeRegistration(source, server, env) {
+  const { info: { file, scope }, raw, data, keys, afterRemoval } = source;
+  const changes = new ChangeSet(configDir(env));
+  if (await changes.read(file) !== raw) throw conflict();
+  let after;
+  if (file.endsWith('.toml')) {
+    after = server ? editCodexMCP(file, raw, server) : afterRemoval;
+  } else {
+    const servers = keys.slice(0, -1).reduce((obj, key) => obj[key] ??= {}, data);
+    if (server) servers.modelsell = server;
+    else delete servers.modelsell;
+    after = JSON.stringify(data, null, 2) + '\n';
+  }
+  await changes.stageRegistration(file, after, keys);
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  return withFileLock(file + '.modelsell.lock', async () => {
+    const result = await changes.finish();
+    return { file, scope, changed: result.changed, change_id: result.change_id, backup: result.files[0].backup };
+  });
+}
+
+async function removeRegistration(slug, flags, env, cwd) {
+  const source = await registration(slug, env, cwd);
+  const { info } = source;
+  const id = flags['registration-id'];
+  const blocked = (info.status !== 'missing' && !info.removable) ||
+    (id !== undefined && id !== info.registration_id);
+  const preview = { ...info, conflict: blocked, writes_credentials: false, would_change: !blocked && info.removable };
+  if (flags['dry-run']) return { ...preview, dry_run: true, changed: false };
+  if (blocked) throw new Error('MCP registration changed or is not a removable local ModelSell entry. Refresh and check the client.');
+  if (!info.removable) return { ...info, changed: false };
+  return { ...await writeRegistration(source, undefined, env), removed: true };
+}
+
+async function install(slug, args, env, cwd, run, dryRun, readOnly, profile, bundled) {
+  const source = await registration(slug, env, cwd, bundled);
+  const { info, raw } = source;
   const { file } = info;
   const blocked = info.status === 'conflict' ||
-    (info.status === 'registered' && (info.read_only !== readOnly || info.profile !== profile));
+    (info.status === 'registered' && (info.read_only !== readOnly || info.profile !== profile || info.bundled !== bundled));
   const preview = { ...info, writes_credentials: false, conflict: blocked, would_change: info.status === 'missing' };
+  if (dryRun && bundled && preview.would_change && slug === 'codex-cli') {
+    editCodexMCP(file, raw, { command: process.execPath, args });
+  }
   if (dryRun) return { ...preview, dry_run: true, changed: false };
   if (blocked) throw conflict();
   if (info.status === 'registered') return { ...info, changed: false };
 
-  if (slug === 'workbuddy') {
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const lock = file + '.modelsell.lock';
-    const guard = await open(lock, 'wx', 0o600);
-    try {
-      const changes = new ChangeSet(configDir(env));
-      if (await changes.read(file) !== raw) throw conflict();
-      data.mcpServers ??= {};
-      data.mcpServers.modelsell = { command: 'modelsell', args };
-      await changes.stage(file, JSON.stringify(data, null, 2) + '\n');
-      const result = await changes.finish();
-      return { file, scope: info.scope, changed: true, change_id: result.change_id, backup: result.files[0].backup };
-    } finally {
-      await guard.close();
-      await unlink(lock);
-    }
+  if (bundled || slug === 'workbuddy') {
+    return writeRegistration(source, { command: bundled ? process.execPath : 'modelsell', args }, env);
   }
 
   const binary = slug === 'codex-cli' ? 'codex' : 'claude';
@@ -752,15 +801,20 @@ async function install(slug, args, env, cwd, run, dryRun, readOnly, profile) {
 }
 
 export async function agentSetup(arg, flags, env, cwd, run = execute) {
-  if (Object.keys(flags).some(k => !['target','install','read-only','json','dry-run','profile'].includes(k))) throw new Error('Unexpected option. See modelsell agent --help.');
+  if (Object.keys(flags).some(k => !['target','install','read-only','json','dry-run','profile','bundled','remove','registration-id'].includes(k))) throw new Error('Unexpected option. See modelsell agent --help.');
   if (arg && flags.target) throw new Error('Choose one target.');
   const target = arg || flags.target;
-  if (!target && !flags.install) return { clients: Object.keys(clients).map(slug => {
+  if (flags.remove && (flags.install || flags['read-only'] || flags.profile !== undefined)) throw new Error('Use --remove without --install, --profile or --read-only.');
+  if (!flags.remove && flags['registration-id'] !== undefined) throw new Error('Use --registration-id with --remove.');
+  if (flags.bundled && (!flags.install || !process.pkg || !path.isAbsolute(process.execPath))) throw new Error('Use --bundled with --install in a packaged ModelSell CLI.');
+  if (!target && !flags.install && !flags.remove) return { clients: Object.keys(clients).map(slug => {
     const { name, mode, install_supported, guide } = clientPlan(slug, false);
     return { slug, name, mode, install_supported, guide };
   }) };
   const slug = target && slugFor(target);
   if (!slug) throw new Error('Choose a supported client from modelsell agent --json.');
+  if ((flags.remove || flags.bundled) && !automatic.has(slug)) throw new Error('Choose Codex CLI, Claude Code or WorkBuddy.');
+  if (flags.remove) return removeRegistration(slug, flags, env, cwd);
   const readOnly = Boolean(flags['read-only']);
   const plan = clientPlan(slug, readOnly);
   const args = readOnly ? ['mcp', '--read-only'] : ['mcp'];
@@ -768,6 +822,7 @@ export async function agentSetup(arg, flags, env, cwd, run = execute) {
     if (!automatic.has(slug)) throw new Error('Profile binding is available for automatic local registrations only.');
     plan.profile = profileName(flags.profile);
     args.push('--profile', plan.profile);
+    if (flags.bundled) args.push('--config-dir', path.resolve(configDir(env)));
     if (slug === 'workbuddy') plan.registration.mcpServers.modelsell.args = args;
     else plan.registration += ' --profile ' + plan.profile;
     plan.check = plan.check.map(command => command + ' --profile ' + plan.profile);
@@ -775,7 +830,8 @@ export async function agentSetup(arg, flags, env, cwd, run = execute) {
   }
   if (!flags.install || (!automatic.has(slug) && flags['dry-run'])) return { ...plan, changed: false };
   if (!automatic.has(slug)) throw new Error('Use the manual steps in ' + plan.guide);
-  const result = await install(slug, args, env, cwd, run, flags['dry-run'], readOnly, plan.profile);
+  if (flags.bundled) plan.registration = { command: process.execPath, args };
+  const result = await install(slug, args, env, cwd, run, flags['dry-run'], readOnly, plan.profile, Boolean(flags.bundled));
   return { ...plan, ...result, ...(flags['dry-run'] ? {} : {
     next: 'Restart the client, check the connection and verify access. Installation alone does not authorize model requests.'
   }) };

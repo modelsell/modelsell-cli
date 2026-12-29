@@ -2,11 +2,17 @@ import { readFile, mkdir, writeFile, rename, chmod, unlink, lstat, readdir } fro
 import path from 'node:path';
 import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import nodes from './nodes.cjs';
+import { withCredentialLock } from './file-transaction.js';
 
-export const DEFAULT_BASE_URL = 'https://api.modelsell.cc';
+export const OFFICIAL_NODES = Object.freeze(nodes.map(node => Object.freeze({ ...node })));
+export const DEFAULT_BASE_URL = OFFICIAL_NODES.find(node => node.is_default).url;
+export const isOfficialNode = url => OFFICIAL_NODES.some(node => node.url === url);
 
 export function configDir(env) {
-  return env.MODELSELL_CONFIG_DIR || path.join(env.XDG_CONFIG_HOME || path.join(env.HOME || env.USERPROFILE || os.homedir(), '.config'), 'modelsell');
+  const xdg = env.XDG_CONFIG_HOME || path.join(env.HOME || env.USERPROFILE || os.homedir(), '.config');
+  return path.resolve(env.MODELSELL_CONFIG_DIR || path.join(xdg, 'modelsell'));
 }
 
 export async function readJSON(file, fallback) {
@@ -14,13 +20,22 @@ export async function readJSON(file, fallback) {
   catch (error) { if (error.code === 'ENOENT') return fallback; throw new Error(`Cannot read ${file}. Check the file format and permissions.`); }
 }
 
-export async function saveJSON(file, value) {
+export async function saveJSON(file, value, { expected } = {}) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-    await rename(tmp, file);
-    await chmod(file, 0o600);
+    await chmod(tmp, 0o600);
+    await withCredentialLock(file, async () => {
+      // The login may have changed while the server was validating the key.
+      if (expected !== undefined) {
+        await checkProfilePath(file, false);
+        if (!isDeepStrictEqual(await readJSON(file, {}), expected)) {
+          throw new Error('登录信息已变更，请刷新后重试。');
+        }
+      }
+      await rename(tmp, file);
+    });
   } finally { await unlink(tmp).catch(() => {}); }
 }
 
@@ -90,16 +105,25 @@ export async function manageProfiles(action = 'list', name, env) {
   }
   if (!name || !['use', 'remove'].includes(action)) throw new Error('Use profile list | current | add NAME | use NAME | remove NAME.');
   const { profile, dir } = await profileContext(env, name);
-  const info = await describe(profile);
-  if (!info.configured && profile !== 'default') throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
-  if (action === 'use') {
-    await saveJSON(current, { profile });
-    return { ...info, active: profile, effective: env.MODELSELL_PROFILE ? effective : profile };
-  }
-  if (profile === 'default') throw new Error('Use modelsell logout --profile default to clear the default login.');
-  if (profile === active || profile === effective) throw new Error('Switch to another profile and unset any profile override before removing this login.');
-  await unlink(path.join(dir, 'credentials.json'));
-  return { removed: profile, history_preserved: true };
+  if (profile === 'default' && action === 'remove') throw new Error('Use modelsell logout --profile default to clear the default login.');
+  const file = path.join(dir, 'credentials.json');
+  const update = async () => {
+    const info = await describe(profile);
+    if (!info.configured && profile !== 'default') throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
+    if (action === 'use') {
+      await saveJSON(current, { profile });
+      return { ...info, active: profile, effective: env.MODELSELL_PROFILE ? effective : profile };
+    }
+    const latest = profileName((await readJSON(current, {})).profile ?? 'default');
+    if (profile === latest || profile === effective) throw new Error('Switch to another profile and unset any profile override before removing this login.');
+    await unlink(file);
+    return { removed: profile, history_preserved: true };
+  };
+  // A profile cannot be selected and deleted concurrently. The default
+  // profile is always selectable and its directory may not exist yet.
+  if (profile === 'default') return update();
+  if (!(await describe(profile)).configured) throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
+  return withCredentialLock(file, update);
 }
 
 export async function loadSettings(env, flags, cwd, { project: useProject = true } = {}) {

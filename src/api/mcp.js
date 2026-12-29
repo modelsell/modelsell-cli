@@ -8,7 +8,8 @@ modelsell mcp: Model Context Protocol server over stdio.
 
 Agents get tools to list, inspect, preview, run and resume supported models.
 Use --read-only to allow discovery and dry-run previews only.
-Use --profile NAME to bind the server to one login. Downloaded media is summarized by default.
+Use --profile NAME [--config-dir ABSOLUTE_PATH] to bind the server to one login.
+Downloaded media is summarized by default.
 Credentials come from MODELSELL_API_KEY or modelsell login, never from tool input.
 
 Register it:

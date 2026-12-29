@@ -10,6 +10,8 @@ configure your coding agents with the same CLI.
 [模型调用指南](docs/model-api.md) ·
 [GitHub Releases](https://github.com/modelsell/modelsell-cli/releases/latest)
 
+**v0.7.1** 新增 [Mac 原生应用](macOS/README.md)、MCP 安装与删除、官方接口列表、本机网络测速和按账号切换接口。切换时会自动同步该账号已配置的 Agent，并保留所选模型。
+
 **v0.7.0** 新增多账号、结构化决策、本机接入诊断、配置预览和撤销、请求日志、多参考素材与 MCP 精简结果。
 
 **v0.6.1** 默认模型请求改用 `https://api.modelsell.cc`，公开模型目录和价格改从 `https://modelsell.cc` 获取。已保存的登录地址保持不变。
@@ -42,6 +44,26 @@ Open source under the [MIT License](LICENSE).
 Default API base URL: `https://api.modelsell.cc`
 
 ## 中文说明
+
+### 官方接口与本机网络测试
+
+```sh
+modelsell network list
+modelsell network test --json
+modelsell network use --profile default --base-url https://api-cn2.modelsell.cc --yes
+```
+
+`list` 离线列出官方接口。美西节点为默认，另有大陆地区加速、香港节点、无界面版本和备用地址。
+`test` 无需登录，从本机并行测试每个地址，分别匿名请求三次 `GET /v1/models`，不跟随跳转、不提交模型任务。
+每次请求默认等待 4 秒，可用 `--timeout 6` 调整。返回的 `latency_ms` 是成功请求的延迟中位数，
+`succeeded` / `attempts` 表示成功次数和总次数。全部失败时仍输出结果，延迟为 `null`。
+测试仅反映本机到接口的连通性和延迟，不能预测模型生成速度。
+
+`use` 仅在明确指定账号、官方地址和 `--yes` 后，使用该账号保存的 Key 验证新节点。
+原地址也必须是官方节点。加 `--from-url https://api.modelsell.cc` 可在原地址不符时停止。
+验证失败或验证期间登录信息有变化时不会覆盖已有配置。自定义地址请通过 `login` 重新登录。
+切换时会同步使用原地址且绑定当前账号的 Agent，无需再运行 `configure`。CLI 按凭据命令中的账号名或配置中的原密钥识别绑定，只改接口地址和对应的取密钥命令，保留模型选择、其他供应商和 MCP 注册。不会添加尚未配置的 Agent。
+`updated_agents` 列出更新的工具。同步了 Agent 时，输出还包含 `change_id`，可用 `modelsell undo CHANGE_ID --dry-run` 预览并用 `modelsell undo CHANGE_ID` 一起恢复账号和 Agent。若文件在切换后又被修改，撤销会停止。备份与原文件同目录，可能包含密钥。已运行的 Agent 如缓存了旧地址，请重启该 Agent。本机任务历史仍按地址隔离。
 
 ### 0.7.0 接入与验证
 
@@ -218,7 +240,7 @@ modelsell run gpt-image-2 -p '清晨海边的小屋，水彩风格' --download .
 `MODELSELL_API_KEY`，或通过标准输入使用 `modelsell login --key-stdin`。
 API 地址默认为 `https://api.modelsell.cc`，可用 `MODELSELL_BASE_URL` 或
 `--base-url` 指定。已保存的 Key 只用于登录时的 API 地址。
-使用默认地址时，CLI 从 `https://modelsell.cc/api/pricing` 匿名读取公开模型目录和价格。
+使用任一官方接口时，CLI 从 `https://modelsell.cc/api/pricing` 匿名读取公开模型目录和价格。
 
 ### 视频、音频、3D 与向量
 
@@ -358,6 +380,8 @@ modelsell run MODEL_ID -p "Hello" --dry-run --json
 
 上例只给 Codex 注册只读工具。要给 Claude Code 或 WorkBuddy 注册，请将 `codex` 改为 `claude` 或 `workbuddy`。不加 `--install` 只显示计划。首次注册时省略 `--read-only` 会开放可计费的请求工具。已有不同配置时请在客户端审阅后调整。
 
+使用 `modelsell agent codex --remove --dry-run --json` 预览删除范围。确认后执行 `modelsell agent codex --remove --registration-id ID`，将 ID 替换为预览返回的 `registration_id`。如果注册已变化，CLI 会停止删除。此操作只移除选中的本机 ModelSell MCP 服务，保留主模型和其他服务，可通过 `modelsell undo CHANGE_ID` 撤销。打包的独立 CLI 支持在安装时添加 `--bundled`，以自身的绝对路径进行用户级注册。
+
 检查 `authenticated: true`、`scope: "api-key"`，把示例中的 `MODEL_ID` 换成该列表中的文本模型 ID。首次设置以 `submit: false` 为终点。变更默认供应商才需要 `configure`。MCP 输入里的 `@` 按文字处理，文件通过 `files` 显式指定。
 
 ### 在 Agent 中使用（MCP）
@@ -456,6 +480,36 @@ modelsell configure --target codex --yes  # MODELSELL_API_KEY supplied by the en
 - CodeBuddy: `~/.codebuddy/models.json`
 
 ## English
+
+### Official API addresses and local network testing
+
+```sh
+modelsell network list
+modelsell network test --json
+modelsell network use --profile default --base-url https://api-cn2.modelsell.cc --yes
+```
+
+`list` shows the built-in official addresses offline. From this computer, `test` checks
+the nodes in parallel with three anonymous `GET /v1/models` requests per node.
+It skips redirects and submits no model jobs. Each request times out after four
+seconds by default. Use `--timeout 6` to allow six seconds per request. Check
+`succeeded` and `attempts` alongside the median successful latency in `latency_ms`.
+Even when all nodes fail, the CLI returns results with null latency. These measurements
+cover network reachability and do not predict model generation speed.
+
+`use` requires a named profile (including `default`), an official address and `--yes`.
+It validates the saved key at the new node before saving, and stops if the login
+changes during validation. Add `--from-url https://api.modelsell.cc` to require a
+specific starting address. For custom gateways, use `login` again. Task history stays
+separate by address. The switch automatically updates configured agents that use the
+old address and match the profile in their credential helper or the saved key in
+their settings. It preserves model choices, other providers and MCP registrations.
+Restart an agent if it caches the old address.
+
+The JSON result lists `updated_agents`. When agents were updated, use the returned
+`change_id` with `modelsell undo CHANGE_ID --dry-run` to preview restoring the
+profile and all affected agents together. Remove `--dry-run` to apply. Undo stops
+if any affected file has changed. Private backups next to these files may contain keys.
 
 ### Getting started with 0.7.0
 
@@ -633,7 +687,7 @@ Credentials default to `~/.config/modelsell/credentials.json`. For automation,
 inject `MODELSELL_API_KEY` or use `modelsell login --key-stdin`.
 The API defaults to `https://api.modelsell.cc`. Override it with
 `MODELSELL_BASE_URL` or `--base-url`. Stored keys are only used with the API
-address they were saved for. With the default API address, the CLI fetches the
+address they were saved for. For all official API addresses, the CLI fetches the
 public catalog and pricing from `https://modelsell.cc/api/pricing` without an API key.
 
 ### Video, Audio, 3D, and Embeddings
@@ -777,6 +831,8 @@ modelsell run MODEL_ID -p "Hello" --dry-run --json
 ```
 
 This example registers a read-only server in Codex. Choose `claude` or `workbuddy` instead for Claude Code or WorkBuddy. Without `--install` you only get a plan. Omitting `--read-only` on first registration enables billable tools. Review conflicting registrations in the client before changing them.
+
+Preview removal with `modelsell agent codex --remove --dry-run --json`. Pass the returned `registration_id` to `modelsell agent codex --remove --registration-id ID` to remove that exact local registration. A changed entry blocks removal. Other servers and the primary model are preserved. Use `modelsell undo CHANGE_ID` to restore the entry. Standalone builds also accept `--bundled` during installation to register the executable by absolute path at user scope.
 
 Verify `authenticated: true` and `scope: "api-key"`. Replace `MODEL_ID` with an authorized text model ID. Finish setup at `submit: false`. Use `configure` only for a provider change. MCP treats @ as literal text. Use `files` for explicit uploads.
 

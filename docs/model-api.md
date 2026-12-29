@@ -1,6 +1,6 @@
 # ModelSell CLI 模型调用指南
 
-本文适用于 0.7.0。请将 `MODEL_ID`、`TASK_ID`、`REQUEST_ID` 等占位符替换为实际值。
+本文适用于 0.7.1。请将 `MODEL_ID`、`TASK_ID`、`REQUEST_ID` 等占位符替换为实际值。
 调用模型时，`run` 和 `decide` 省略 `--dry-run` 会提交请求，可能产生费用。预览可以读取目录、授权信息和指定的 JSON 输入文件，返回 `submit: false` 时不会提交生成或决策。
 
 `modelsell agent` 显示接入计划，指定 `--install` 才会注册客户端工具。单独运行 `modelsell`、`modelsell configure` 或 `modelsell config` 会进入模型供应商配置流程。
@@ -28,7 +28,7 @@ modelsell --version
 ```
 
 也可直接运行 `node bin/modelsell.js`，或使用 `npm run build` 生成的独立程序。
-生成独立程序后，运行 `npm run package:release` 可在 `dist/` 中生成发布包。打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.7.0.tgz` 安装。
+生成独立程序后，运行 `npm run package:release` 可在 `dist/` 中生成发布包。打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.7.1.tgz` 安装。
 发布文件同时提供 `SHA256SUMS`，可用于核对下载完整性。
 
 ### 从一句话开始
@@ -71,6 +71,7 @@ modelsell configure --target codex --use-login --yes --dry-run --json
 - 联网诊断会查询模型目录、当前 Key 授权和额度。指定 `--target` 和 `--model` 可以检查协议兼容性。上例的 `CODEX_MODEL_ID` 需要选用支持 `openai-response` 和工具调用的授权文本模型。诊断不会调用模型。请检查 `ok`、`warnings` 和 `errors`，发现错误时退出码非零。
 - `agent --installed --install` 只为检测到且可自动注册的客户端补装**只读 MCP**。已有注册或冲突会跳过，其他客户端按 `manual` 提示手动接入。可以用 `--target codex` 限定范围。
 - `configure` 会改供应商配置。`--use-login` 复用同一 API 地址上的登录，`--yes` 接受默认选项。去掉 `--dry-run` 前核对目标、模型和 `files`，特别留意 `writes_credentials`。部分客户端需要将 Key 写入配置，备份也可能含有密钥。
+- `configure --dry-run --json` 返回 `preview_id`。实际写入时可加 `--preview-id ID`，仅在配置路径、输入文件和计划写入的内容均与预览一致时生效。Mac 应用会自动核对。
 
 实际写入后请保存返回的 `change_id`。批量安装时每个客户端分别返回结果。用同一配置目录预览撤销，确认后再执行。
 
@@ -108,6 +109,22 @@ modelsell schema gpt-image-2 --json
 
 API 地址默认 `https://api.modelsell.cc`，结尾的 `/v1` 会自动去掉。要更新已保存的地址，可运行 `modelsell login --profile default --base-url https://api.modelsell.cc` 并重新输入密钥。单次使用 `--base-url` 切换地址时，CLI 不会把已保存的密钥带到新地址。
 
+### 官方地址与本机测速
+
+```sh
+modelsell network list
+modelsell network test --json
+modelsell network use --profile work --base-url https://api-hk.modelsell.cc --yes
+```
+
+`list` 离线显示五个官方地址。`test` 从当前设备匿名访问各节点的 `/v1/models`，每条线路测三次，不调用模型。结果包含成功次数和成功请求的响应时间中位数。网关返回预期的未授权响应时，说明接口可达，密钥权限仍需单独验证。
+
+`use` 仅支持两个官方地址之间的切换。确认后会使用指定账号已保存的密钥验证新地址，验证成功后更新本机账号。可用 `--from-url` 指定预期的原地址。切换会自动同步使用原地址和该账号的 Agent，保留模型与其他设置。无需再次运行 `configure`。只读 MCP 已通过账号获取当前地址，无需重写注册信息。
+
+`--json` 返回的 `updated_agents` 列出本次同步的工具。同步过 Agent 时，可用返回的 `change_id` 执行 `modelsell undo CHANGE_ID --dry-run` 预览恢复范围。确认后去掉 `--dry-run` 即可一起恢复账号和 Agent。为避免覆盖后续修改，任一相关文件发生变化或新增了绑定该地址的 Agent 时，整组撤销会停止。此时可用 `network use` 切回原地址，同步当前的 Agent。
+
+如果进程在写入途中被强制结束，下次修改同一登录或切换节点时，CLI 会检查本机变更记录。若仅有部分文件写入且内容与记录相符，会自动恢复切换前的配置，提示刷新后重试。如果发现额外编辑，请先检查本地文件和备份。
+
 ### 多账号和临时切换
 
 ```sh
@@ -120,7 +137,7 @@ modelsell models --profile default --compact --json
 modelsell profile use default
 ```
 
-`profile add` 会验证并保存 Key，保留原先选中的账号。自动化可加 `--key-stdin`。要更新已有账号，用 `modelsell login --profile work`。账号名使用 1 到 48 个英文字母、数字、下划线或短横线，以字母或数字开头，统一转为小写。`default` 沿用原凭据文件，其余账号保存在配置目录的 `profiles/NAME/` 下。配置根目录可用 `MODELSELL_CONFIG_DIR` 指定。
+`profile add` 会验证并保存 Key，保留原先选中的账号。自动化可加 `--key-stdin`。要更新已有账号，用 `modelsell login --profile work`。附加 `--from-url URL` 可限制为只更新仍绑定该地址的已有登录。换节点请使用 `network use`，以便同步 Agent。账号名使用 1 到 48 个英文字母、数字、下划线或短横线，以字母或数字开头，统一转为小写。`default` 沿用原凭据文件，其余账号保存在配置目录的 `profiles/NAME/` 下。配置根目录可用 `MODELSELL_CONFIG_DIR` 指定。
 
 调用时依次采用 `--profile NAME`、`MODELSELL_PROFILE`、`profile use` 保存的选择、`default`。`profile current` 中的 `active` 是保存的选择，`effective` 包含环境变量的影响。显式指定账号（包括 `default`）或选中非默认账号时，CLI 忽略 `MODELSELL_API_KEY` 和 `MODELSELL_BASE_URL`。只有未指定账号且当前为 `default` 时才采用这两个环境变量，环境密钥会用于本次指定的地址。
 
@@ -129,8 +146,8 @@ modelsell profile use default
 ### 确认授权范围
 
 `models` 实时合并公开模型信息和 `/v1/models` 返回的 Key 可用列表。
-使用默认地址时，CLI 从 `https://modelsell.cc/api/pricing` 匿名读取公开模型信息。
-使用其他地址时，CLI 从该地址的 `/api/pricing` 读取公开模型信息。
+使用任一官方地址时，CLI 从 `https://modelsell.cc/api/pricing` 匿名读取公开模型信息。
+使用自定义地址时，CLI 从该地址的 `/api/pricing` 读取公开模型信息。
 登录后默认展示该 Key 的模型；未登录或加 `--all` 时展示公开目录。
 公开目录可见不等于 Key 有权限，实际调用仍由网关执行权限与计费检查。
 `--type` 支持类别、输出模态或端点类型，例如 `video`、`image`、`3d`、`anthropic`。
@@ -379,6 +396,12 @@ modelsell run suno_stem_all --continue-clip-id CLIP_ID --dry-run --json
 ## 本地 MCP
 
 用 `modelsell mcp --read-only --profile work` 启动绑定到 `work` 的 stdio 服务。自动注册时也可指定 `modelsell agent codex --install --read-only --profile work`。切换当前账号不会改变已显式绑定的服务。
+
+`mcp` 和 `auth token` 在指定 `--profile` 后可加 `--config-dir 绝对路径` 固定登录目录。Mac 应用新安装的 MCP 和新生成的 Agent 凭据助手会同时固定账户名与目录，即使 Agent 使用不同的环境变量也能读取指定登录。
+
+Mac 应用使用独立构建支持的 `--install --bundled`，将当前 CLI 的绝对路径写入 Codex CLI、Claude Code 或 WorkBuddy 的用户配置。应用默认选择只读模式，安装或删除均不会修改 Agent 的主模型。安装状态由配置文件确定，重启 Agent 后可在工具列表中检查连接。
+
+`modelsell agent detect --target codex --json` 中的 `registration` 会返回作用域、模式和是否可删除。先用 `modelsell agent codex --remove --dry-run --json` 核对目标。若 `removable` 为真，可将返回的 `registration_id` 传给 `modelsell agent codex --remove --registration-id ID`。该 ID 限定了配置位置、作用域及条目内容。与预览不一致时会停止删除。项目共享配置与无法安全辨认的条目请在客户端自行管理。
 
 只读服务开放状态、模型发现、参数、推荐、估价和 Key 额度查询。`modelsell_run_model` 和 `modelsell_decide` 只接受 `dry_run: true` 的预览。日志、任务查询、历史和原生请求工具不对只读服务开放。以下是 `modelsell_decide` 的工具参数示例。
 

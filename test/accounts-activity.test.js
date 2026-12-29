@@ -80,6 +80,37 @@ test('named profiles isolate origins, environment overrides, helpers and MCP cal
   assert.equal((await invoke(['status'])).data.base_url, 'https://old.example');
 });
 
+test('refreshing a login only validates against its original, still active endpoint', async t => {
+  const { dir, invoke, calls } = await fixture(t);
+  const base = 'https://original.example', other = 'https://changed.example';
+  const file = path.join(dir, 'credentials.json');
+  const refresh = (from, to) => invoke(['login', '--profile', 'default', '--from-url', from, '--base-url', to, '--key-stdin'], 'new-key');
+  assert.equal((await refresh(base, base)).status, 1);
+  await saveJSON(file, { baseUrl: base, apiKey: 'initial-key' });
+  assert.equal((await refresh(other, base)).status, 1);
+  assert.equal((await refresh(base, other)).status, 1);
+  assert.equal(calls.length, 0);
+  assert.equal((await refresh(base, base)).status, 0);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { baseUrl: base, apiKey: 'new-key' });
+});
+
+test('a login still being validated cannot replace a later login or undo a logout', async t => {
+  for (const mode of ['create', 'replace', 'logout']) {
+    const later = { apiKey: 'later-key', baseUrl: 'https://later.example' };
+    const { dir, invoke } = await fixture(t, async () => {
+      await saveJSON(file, mode === 'logout' ? {} : later);
+    });
+    const file = path.join(dir, 'profiles/work/credentials.json');
+    if (mode !== 'create') await saveJSON(file, { apiKey: 'first-key', baseUrl: 'https://first.example' });
+    const command = mode === 'create' ? ['profile', 'add', 'work'] : ['login', '--profile', 'work'];
+    const result = await invoke([...command, '--key-stdin'], 'delayed-key');
+    assert.equal(result.status, 1, mode);
+    assert.doesNotMatch(result.out, /later-key|first-key|delayed-key/);
+    assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), mode === 'logout' ? {} : later);
+  }
+});
+
 test('profile names cannot escape the account directory or select a symlink', async t => {
   const { dir, calls, invoke } = await fixture(t);
   for (const name of ['../bad', 'user/file', '..', 'NUL', 'CON', 'a.b', 'x'.repeat(49)]) {

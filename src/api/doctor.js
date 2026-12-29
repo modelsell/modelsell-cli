@@ -11,7 +11,7 @@ import { parseConfig, readConfig } from './changes.js';
 import { catalog } from './catalog.js';
 import { normalizeBase } from './config.js';
 import { quotaSummary } from './advice.js';
-import { serveMCP } from './mcp.js';
+import { serveMCP, tools as mcpTools } from './mcp.js';
 
 const local = {
   codex: ['codex-cli', '.codex/config.toml'], claude: ['claude-code', '.claude/settings.json'],
@@ -145,7 +145,7 @@ async function handshake(cliEntry) {
     clientInfo: { name: 'modelsell-doctor', version: VERSION }, capabilities: {} } },
     { method: 'notifications/initialized' }, { id: 2, method: 'tools/list' }];
   const lines = messages.map(m => JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
-  const checks = { transport: cliEntry ? 'stdio' : 'in-process', external_client: 'not-tested' };
+  const checks = { transport: cliEntry ? 'stdio' : 'in-process', external_client: 'not-tested', full_tool_count: mcpTools.length };
   if (cliEntry) {
     // Only re-enter this exact CLI. Ignore commands, node options and keys from
     // the environment or project, and keep child errors out of the report.

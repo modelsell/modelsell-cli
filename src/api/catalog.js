@@ -1,9 +1,9 @@
 import { Client } from './client.js';
-import { DEFAULT_BASE_URL } from './config.js';
+import { isOfficialNode } from './config.js';
 
 // The model API host does not serve the website's public catalog.
 export function publicPricing({ baseUrl, fetch, timeout, signal }) {
-  const origin = baseUrl === DEFAULT_BASE_URL ? 'https://modelsell.cc' : baseUrl;
+  const origin = isOfficialNode(baseUrl) ? 'https://modelsell.cc' : baseUrl;
   const client = new Client({ baseUrl: origin }, { fetch, timeout, signal });
   return client.request('/api/pricing', { auth: false });
 }

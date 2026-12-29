@@ -2,7 +2,8 @@ import { readFile, readdir, lstat, access } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 import { Client, APIError, apiURL, headersFrom, positiveNumber, businessError } from './api/client.js';
-import { loadSettings, saveJSON, readJSON, manageProfiles, profileName } from './api/config.js';
+import { loadSettings, saveJSON, readJSON, manageProfiles, profileContext, profileName, OFFICIAL_NODES } from './api/config.js';
+import { testNodes, switchNode } from './api/network.js';
 import { parseArgs, buildInput, encodeBody, readStdin, safeObject } from './api/input.js';
 import { catalog, summarizeModel } from './api/catalog.js';
 import { serveMCP, MCP_HELP } from './api/mcp.js';
@@ -21,10 +22,13 @@ import { upgradeCheck, doctor, detectAgents, detectedSetup, detectionText, docto
 import { undoChange } from './api/changes.js';
 import { agentSkill } from './api/skill.js';
 
-export const API_COMMANDS = new Set(['upgrade', 'doctor', 'undo', 'profile', 'decide', 'logs', 'recommend', 'estimate', 'quota', 'agent', 'login', 'logout', 'status', 'models', 'schema', 'endpoints', 'run', 'request', 'show', 'wait', 'history', 'usage', 'price', 'download', 'upload', 'init', 'aliases', 'skill', 'realtime', 'mcp', 'auth']);
+export const API_COMMANDS = new Set(['upgrade', 'network', 'doctor', 'undo', 'profile', 'decide', 'logs', 'recommend', 'estimate', 'quota', 'agent', 'login', 'logout', 'status', 'models', 'schema', 'endpoints', 'run', 'request', 'show', 'wait', 'history', 'usage', 'price', 'download', 'upload', 'init', 'aliases', 'skill', 'realtime', 'mcp', 'auth']);
 export const API_HELP = `
 Model invocation / 模型调用:
   modelsell upgrade --check                Check npm for updates without changing this installation
+  modelsell network list | test [--json]   List official nodes or measure anonymous GET latency
+  modelsell network use --profile NAME --base-url URL --yes [--from-url URL]
+                                            Validate and switch a saved login and its configured agents
   modelsell doctor [--target codex] [--model ID] [--offline]  Check local setup, MCP, key and protocols
   modelsell agent detect [--target ID]      Find local clients and registration conflicts
   modelsell agent --installed --install --dry-run  Preview read-only MCP for detected clients
@@ -36,6 +40,7 @@ Model invocation / 模型调用:
   modelsell usage --recent [--by-model]     Summarize recent key records in quota units
   modelsell decide MODEL --input TEXT --question TEXT [--question JSON] [--dry-run]
   modelsell agent [client] [--install]     Print setup instructions or register local tools
+  modelsell agent <client> --remove        Remove one local ModelSell MCP registration
   modelsell login [--key-stdin]             Validate and save an API key
   modelsell models [query] [--type video]   Live catalog; --all public, --compact brief
   modelsell recommend <task>               Rank authorized models by task, without submission
@@ -134,7 +139,11 @@ export async function runAPI(argv, env = process.env, io = {}) {
   process.once('SIGINT', cancel);
   try {
     let command = argv[0];
-    const parsed = parseArgs(argv.slice(1)); flags = parsed.flags;
+    const parsed = parseArgs(argv.slice(1), {
+      network: command === 'network', agent: command === 'agent', login: command === 'login',
+      helper: command === 'mcp' || command === 'auth'
+    });
+    flags = parsed.flags;
     let [arg, ...rest] = parsed.positional;
     const output = (value, human) => flags.json ? emit(value) : write((human ?? JSON.stringify(value, null, 2)) + '\n');
     const only = (...names) => {
@@ -146,6 +155,32 @@ export async function runAPI(argv, env = process.env, io = {}) {
       return 0;
     }
     if (flags.profile != null) flags.profile = profileName(flags.profile);
+    if (flags['config-dir'] !== undefined) {
+      if (!flags.profile || !path.isAbsolute(flags['config-dir'])) throw new Error('Use an absolute --config-dir with --profile.');
+      env = { ...env, MODELSELL_CONFIG_DIR: flags['config-dir'] };
+    }
+    if (command === 'network') {
+      if (rest.length || !['list', 'test', 'use'].includes(arg)) throw new Error('Use modelsell network list | test | use.');
+      const options = { fetch: io.fetch, signal: cancellation.signal };
+      if (arg === 'use') {
+        only('profile', 'base-url', 'from-url', 'yes', 'timeout');
+        options.timeout = positiveNumber(flags.timeout, 8, '--timeout') * 1000;
+        const info = await switchNode(env, flags, options);
+        const synced = info.updated_agents.length
+          ? '，已同步 ' + info.updated_agents.join('、') + '。\n撤销本次切换  modelsell undo ' + info.change_id
+          : '。';
+        output(info, info.profile + ' · ' + info.base_url + (info.changed ? '  已切换' + synced : '  已验证。'));
+      } else {
+        if (arg === 'test') only('timeout'); else only();
+        options.timeout = positiveNumber(flags.timeout, 4, '--timeout') * 1000;
+        const nodes = arg === 'test' ? await testNodes(options) : OFFICIAL_NODES;
+        output({ nodes }, nodes.map(node => [
+          node.is_default ? node.route + ' (默认)' : node.route, node.url,
+          arg === 'list' ? node.description : (node.reachable ? node.latency_ms + ' ms' : node.error) + ' (' + node.succeeded + '/' + node.attempts + ')'
+        ].join('\t')).join('\n'));
+      }
+      return 0;
+    }
     if (command === 'upgrade') {
       only('check', 'timeout');
       if (arg || !flags.check) throw new Error('Use modelsell upgrade --check.');
@@ -209,12 +244,12 @@ export async function runAPI(argv, env = process.env, io = {}) {
     if (flags.install || (flags['read-only'] && command !== 'mcp')) throw new Error('Use --install with agent and --read-only with agent or mcp.');
     if (command === 'mcp') {
       if (flags.help) { flags.json ? emit({ help: MCP_HELP }) : write(MCP_HELP); return 0; }
-      only('base-url', 'read-only', 'profile');
-      if (arg) throw new Error('Use modelsell mcp [--base-url URL] [--read-only] [--profile NAME].');
+      only('base-url', 'read-only', 'profile', 'config-dir');
+      if (arg) throw new Error('Use modelsell mcp [--base-url URL] [--read-only] [--profile NAME [--config-dir DIR]].');
       return await serveMCP({ runAPI, env, flags, stdin, stdout, stderr, cwd, fetch: io.fetch });
     }
     if (['doctor','login','logout','logs','usage','status'].includes(command) && arg) throw new Error('Unexpected positional argument.');
-    if (command === 'login') only('key-stdin', 'base-url', 'timeout', 'profile');
+    if (command === 'login') only('key-stdin', 'base-url', 'from-url', 'timeout', 'profile');
     if (command === 'logout') only('profile');
     if (command === 'doctor') only('target', 'model', 'profile', 'base-url', 'offline', 'timeout');
     if (!['run', 'request', 'upload', 'realtime'].includes(command) && Object.keys(parsed.dynamic).length) throw new Error(`Unknown option: ${Object.keys(parsed.dynamic)[0]}`);
@@ -244,16 +279,19 @@ export async function runAPI(argv, env = process.env, io = {}) {
     }
     if (command === 'login') {
       if (adding && settings.stored.apiKey) throw new Error('Profile already exists. Use login --profile NAME to refresh it.');
+      if (flags['from-url'] !== undefined && (!settings.stored.apiKey || settings.stored.baseUrl !== flags['from-url'] ||
+          settings.baseUrl !== settings.stored.baseUrl)) throw new Error('登录或节点已变更，请刷新后重试。');
       const apiKey = (flags['key-stdin'] ? await readStdin(stdin) : (!settings.pinned && env.MODELSELL_API_KEY) || await hiddenKey(stdin, stderr)).trim();
       if (!apiKey || /\s/.test(apiKey)) throw new Error('Enter a single non-empty API key.');
       client.apiKey = apiKey; settings.apiKey = apiKey;
       const validation = await client.request('/v1/models');
       if (!Array.isArray(validation.data)) throw new Error('API key validation returned an invalid model list.');
-      await saveJSON(path.join(settings.dir, 'credentials.json'), { baseUrl: settings.baseUrl, apiKey });
+      await profileContext(env, settings.profile);
+      await saveJSON(path.join(settings.dir, 'credentials.json'), { baseUrl: settings.baseUrl, apiKey }, { expected: settings.stored });
       output({ authenticated: true, profile: settings.profile, base_url: settings.baseUrl }, 'API key validated and saved for ' + settings.profile + '.'); return 0;
     }
     if (command === 'logout') {
-      await saveJSON(path.join(settings.dir, 'credentials.json'), {});
+      await saveJSON(path.join(settings.dir, 'credentials.json'), {}, { expected: settings.stored });
       output({ stored_credentials_removed: true, profile: settings.profile, environment_key_active: settings.credentialSource === 'environment' }); return 0;
     }
     if (command === 'init') {

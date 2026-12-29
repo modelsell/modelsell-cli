@@ -1,0 +1,32 @@
+[
+  {
+    "url": "https://api.modelsell.cc",
+    "route": "美西节点",
+    "description": "图片同步长任务不超时",
+    "is_default": true
+  },
+  {
+    "url": "https://api-cn2.modelsell.cc",
+    "route": "大陆地区加速",
+    "description": "CN2 针对大陆地区加速",
+    "is_default": false
+  },
+  {
+    "url": "https://api-hk.modelsell.cc",
+    "route": "香港节点",
+    "description": "大陆用户加速",
+    "is_default": false
+  },
+  {
+    "url": "https://api.modelsp.com",
+    "route": "无界面版本",
+    "description": "适合代理使用",
+    "is_default": false
+  },
+  {
+    "url": "https://api.lovtokens.com",
+    "route": "备用地址",
+    "description": "防止失联",
+    "is_default": false
+  }
+]

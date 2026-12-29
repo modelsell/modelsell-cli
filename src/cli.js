@@ -21,6 +21,7 @@ const TRANSLATIONS = {
     opencodeModelOption: '--<target>-model <name> Model for one target, e.g. --qwen-model',
     profileOption: '--profile NAME       Use and pin a saved account for credential helpers.',
     previewOption: '--dry-run            Inspect redacted file changes without writing or backing up.',
+    previewIDOption: '--preview-id ID      Apply only if files and changes still match the JSON preview.',
     jsonOption: '--json               Print one non-interactive plan or result including the undo ID.',
     yesOption: '--yes                Accept defaults for omitted base URL and models',
     helpOption: '-h, --help           Show this help',
@@ -69,6 +70,7 @@ const TRANSLATIONS = {
     opencodeModelOption: '--<target>-model <name> 指定某个工具的模型，例如 --qwen-model',
     profileOption: '--profile NAME       使用指定账号，凭据助手固定使用这个账号。',
     previewOption: '--dry-run            预览脱敏的文件变更，不写文件或备份。',
+    previewIDOption: '--preview-id ID      仅在文件和变更与 JSON 预览一致时写入。',
     jsonOption: '--json               非交互输出 JSON 计划或结果，实际变更附撤销编号。',
     yesOption: '--yes                对未提供的基础 URL 和模型使用默认值',
     helpOption: '-h, --help           显示帮助',
@@ -126,6 +128,7 @@ ${t.options}
   ${t.opencodeModelOption}
   ${t.profileOption}
   ${t.previewOption}
+  ${t.previewIDOption}
   ${t.jsonOption}
   ${t.yesOption}
   ${t.helpOption}
@@ -183,7 +186,10 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
     const envKey = context.pinned ? undefined : env.MODELSELL_API_KEY;
     const useLogin = flags.useLogin || (!flags.apiKey && !envKey && (context.pinned || flags.dryRun));
     if (useLogin && (flags.apiKey || envKey)) throw new Error('Choose one credential source. Unset MODELSELL_API_KEY to use --use-login.');
-    const saved = useLogin || context.pinned ? await readJSON(path.join(context.dir, 'credentials.json'), {}) : {};
+    const writesLogin = targets.some(target => ['codex', 'crush', 'droid'].includes(target));
+    const expectedLogin = useLogin || context.pinned || writesLogin
+      ? await readJSON(path.join(context.dir, 'credentials.json'), {}) : undefined;
+    const saved = useLogin || context.pinned ? expectedLogin : {};
     const defaultBase = (!context.pinned && env.MODELSELL_BASE_URL) || saved.baseUrl || DEFAULT_BASE_URL;
     const baseUrl = normalizeBase(flags.baseUrl || (question
       ? await askWithDefault(question, t.baseUrlPrompt, defaultBase)
@@ -222,9 +228,10 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
       }
     }
 
+    if (expectedLogin) await profileContext({ ...env, HOME: homeDir }, context.profile);
     const result = await applyConfiguration({
-      homeDir, targets, apiKey, baseUrl, models, recommendations, env,
-      dryRun: flags.dryRun, configDir: context.dir, profile: context.profile, rootDir: context.rootDir
+      homeDir, targets, apiKey, baseUrl, models, recommendations, env, expectedLogin,
+      dryRun: flags.dryRun, previewID: flags.previewId, configDir: context.dir, profile: context.profile, rootDir: context.rootDir
     });
     const report = { ...result, profile: context.profile, base_url: baseUrl, scope: 'user', models, checks };
     const log = value => writeLine(io, redact(value));
@@ -293,7 +300,7 @@ function parseArgs(args, t) {
       const separator = arg.indexOf('=');
       const rawKey = arg.slice(2, separator < 0 ? undefined : separator);
       const inlineValue = separator < 0 ? undefined : arg.slice(separator + 1);
-      if (!['target', 'api-key', 'base-url', 'profile', 'model', ...DEFAULT_TARGETS.map(target => target + '-model')].includes(rawKey)) {
+      if (!['target', 'api-key', 'base-url', 'profile', 'model', 'preview-id', ...DEFAULT_TARGETS.map(target => target + '-model')].includes(rawKey)) {
         throw new Error(`${t.unexpectedArgument}: --${rawKey}`);
       }
       const key = toCamelCase(rawKey);

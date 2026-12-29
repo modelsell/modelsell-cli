@@ -6,7 +6,7 @@ const values = new Set(['base-url', 'endpoint', 'input-file', 'input', 'prompt',
 const repeat = new Set(['input', 'header', 'file', 'ref-image', 'ref-video', 'ref-audio', 'question']);
 for (const key of repeat) values.add(key);
 const short = { h: 'help', p: 'prompt', i: 'input', o: 'output', H: 'header' };
-export function parseArgs(args) {
+export function parseArgs(args, { network = false, agent = false, login = false, helper = false } = {}) {
   const flags = {}, dynamic = {}, positional = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
@@ -16,7 +16,10 @@ export function parseArgs(args) {
     if (!match) throw new Error(`Invalid option: ${arg}`);
     const key = Object.hasOwn(short, match[1]) ? short[match[1]] : match[1];
     let value = match[2];
-    if (booleans.has(key)) {
+    if (network && key === 'yes' && arg !== '--yes') throw new Error('Use --yes to confirm.');
+    if (network && Object.hasOwn(flags, key)) throw new Error('Duplicate network option: --' + key);
+    if (agent && Object.hasOwn(flags, key)) throw new Error('Duplicate agent option: --' + key);
+    if (booleans.has(key) || (network && key === 'yes') || (agent && ['bundled', 'remove'].includes(key))) {
       if (value !== undefined) throw new Error(`--${key} does not accept a value`);
       flags[key] = true; continue;
     }
@@ -24,7 +27,8 @@ export function parseArgs(args) {
       value = args[++i];
       if (value === undefined || value.startsWith('--')) throw new Error(`Missing value for --${key}`);
     }
-    if (values.has(key)) {
+    if (values.has(key) || ((network || login) && key === 'from-url') || (agent && key === 'registration-id') ||
+        (helper && key === 'config-dir')) {
       if (repeat.has(key)) (flags[key] ||= []).push(value); else flags[key] = value;
     } else dynamic[key.replaceAll('-', '_')] = value;
   }

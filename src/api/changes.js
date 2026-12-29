@@ -1,29 +1,18 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import TOML from '@iarna/toml';
 import { configDir } from './config.js';
+import { conflict, digest, readConfig, replace, withCredentialLock, protectSwitch, recoverPendingSwitch } from './file-transaction.js';
 
-const hash = data => createHash('sha256').update(data).digest('hex');
-const digest = value => value === undefined ? null : hash(JSON.stringify(value));
+export { readConfig };
+
 const object = value => value && typeof value === 'object' && !Array.isArray(value) && !(value instanceof Date);
 const own = (obj, key) => obj && Object.hasOwn(obj, key) ? obj[key] : undefined;
-const conflict = () => { throw new Error('The managed configuration changed. Resolve the conflict before undoing this change.'); };
 
 export const CRUSH_BEGIN = '# >>> modelsell (managed by modelsell configure; edits inside are replaced) >>>';
 export const CRUSH_END = '# <<< modelsell <<<';
-
-export async function readConfig(file) {
-  if (!path.isAbsolute(file)) throw new Error('Use an absolute configuration path.');
-  try {
-    const stat = await lstat(file);
-    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error('Not a normal configuration file.');
-    return await readFile(file, 'utf8');
-  } catch (error) {
-    if (error.code === 'ENOENT') return undefined;
-    throw new Error('Cannot safely read configuration: ' + file);
-  }
-}
 
 function block(text) {
   const start = text.indexOf(CRUSH_BEGIN), end = text.indexOf(CRUSH_END);
@@ -78,6 +67,46 @@ export function parseConfig(file, raw) {
   } catch {
     throw new Error('Cannot parse configuration: ' + file + '. Check the file before continuing.');
   }
+}
+
+// Only splice the named table. A full TOML stringify would discard comments
+// outside the registration. Reject unusual layouts instead of guessing at them.
+export function editCodexMCP(file, text = '', server) {
+  const before = parseConfig(file, text) ?? {};
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  let result;
+  if (server) {
+    if (before.mcp_servers?.modelsell !== undefined) conflict();
+    const block = TOML.stringify({ mcp_servers: { modelsell: server } }).replaceAll('\n', eol);
+    result = text + (text && !text.endsWith('\n') ? eol : '') + block;
+    before.mcp_servers ??= {};
+    before.mcp_servers.modelsell = server;
+  } else {
+    const lines = text.replace(/^\uFEFF/, '').split(/(?<=\n)/);
+    let inside = false, found = false;
+    const preserved = [];
+    for (const fragment of lines) {
+      const line = fragment.replace(/\r?\n$/, '');
+      if (/^\s*\[/.test(line)) {
+        inside = /^\s*\[\s*(?:mcp_servers|"mcp_servers"|'mcp_servers')\s*\.\s*(?:modelsell|"modelsell"|'modelsell')\s*\]\s*(?:#.*)?$/.test(line);
+        if (inside && found) conflict();
+        if (inside) found = true;
+      }
+      if (!inside || /^\s*(?:#|$)/.test(line)) preserved.push(fragment);
+      else {
+        // Keep inline comments too, ignoring '#' inside paths and arguments.
+        const comment = line.replace(/"(?:\\.|[^"\\])*"|'[^']*'/g, '').match(/#.*/);
+        if (comment) preserved.push(comment[0] + fragment.slice(line.length));
+      }
+    }
+    if (!found || !before.mcp_servers?.modelsell) conflict();
+    delete before.mcp_servers.modelsell;
+    result = (text.startsWith('\uFEFF') ? '\uFEFF' : '') + preserved.join('');
+  }
+  const actual = parseConfig(file, result) ?? {};
+  if (!actual.mcp_servers && !Object.keys(before.mcp_servers).length) delete before.mcp_servers;
+  if (!isDeepStrictEqual(before, actual)) conflict();
+  return result;
 }
 
 function serialize(file, value, text, patch) {
@@ -144,17 +173,26 @@ function reverse(patch, before, current) {
   return before;
 }
 
-async function replace(file, before, after) {
-  const tmp = file + '.' + randomUUID() + '.tmp';
-  if (after !== undefined) await writeFile(tmp, after, { flag: 'wx', mode: 0o600 });
-  try {
-    if (await readConfig(file) !== before) conflict();
-    if (after === undefined) await unlink(file);
-    else await rename(tmp, file);
-  } finally { if (after !== undefined) await unlink(tmp).catch(() => {}); }
+// One account per change set. Serialize the whole write and any rollback
+// against login, logout, undo and other node switches on this account.
+async function apply(files, prepare, expectedLogin, switchReceipt) {
+  const login = files.find(entry => path.basename(entry.file) === 'credentials.json') ?? expectedLogin;
+  if (!login) {
+    if (prepare) await prepare();
+    return applyFiles(files);
+  }
+  await mkdir(path.dirname(login.file), { recursive: true, mode: 0o700 });
+  return withCredentialLock(login.file, async () => {
+    if (await readConfig(login.file) !== login.before) throw new Error('登录信息已变更，请刷新后重试。');
+    if (prepare) await prepare();
+    const commit = () => applyFiles([...files.filter(entry => entry !== login), login]);
+    return switchReceipt ? protectSwitch(login.file, switchReceipt, commit) : commit();
+  });
 }
 
-async function apply(files) {
+class PartialRollback extends Error {}
+
+async function applyFiles(files) {
   const done = [];
   try {
     for (const entry of files) {
@@ -168,14 +206,14 @@ async function apply(files) {
     for (const { file, before, after } of done.reverse()) {
       try { await replace(file, after, before); } catch { failed = true; }
     }
-    if (failed) throw new Error('Configuration changed concurrently. Partial rollback. Inspect the private backups before retrying.');
+    if (failed) throw new PartialRollback('Configuration changed concurrently. Partial rollback. Inspect the private backups before retrying.');
     throw error;
   }
 }
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 function receiptPath(dir, id) {
-  if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Supply a valid change ID from configure or agent --install.');
+  if (typeof id !== 'string' || !uuid.test(id)) throw new Error('Supply a valid change ID from configure, network use or agent --install/--remove.');
   return path.join(dir, 'changes', id + '.json');
 }
 
@@ -190,6 +228,13 @@ export class ChangeSet {
     if (!this.files.has(file)) this.files.set(file, { file, before: await readConfig(file) });
     return this.files.get(file).before;
   }
+  // Even a configuration that only writes Agent files depends on the login
+  // used to load the model catalog. Check it again under the lock on commit.
+  async expectLogin(file, saved) {
+    const before = await this.read(file);
+    if (!isDeepStrictEqual(before === undefined ? {} : parseConfig(file, before), saved)) throw new Error('登录信息已变更，请刷新后重试。');
+    this.expectedLogin = { file, before, after: before };
+  }
   async stage(file, after, credential = false) {
     const before = await this.read(file);
     const entry = this.files.get(file);
@@ -198,7 +243,13 @@ export class ChangeSet {
     const patch = diff(parseConfig(file, before), parseConfig(file, after));
     Object.assign(entry, { after, patch, credential });
   }
-  async finish(dryRun = false) {
+  async stageRegistration(file, after, keys) {
+    await this.stage(file, after);
+    // A later edit to any part of this registration invalidates undo.
+    // Unrelated changes to the same config are still safe to keep.
+    this.files.get(file).patch = registrationPatch(keys, parseConfig(file, after));
+  }
+  async finish(dryRun = false, { nodeSwitch = false, previewID } = {}) {
     const id = randomUUID();
     const entries = [...this.files.values()].filter(entry => entry.after !== undefined);
     const changes = entries.filter(entry => entry.before !== entry.after);
@@ -207,29 +258,64 @@ export class ChangeSet {
       fields: patch?.fields?.map(([key]) => key) ?? (patch?.items ? ['models'] : []),
       writes_credentials: credential && before !== after
     }));
-    if (dryRun) return { dry_run: true, changed: false, would_change: Boolean(changes.length), files };
-    const receipt = receiptPath(this.rootDir, id);
-    const records = [];
-    for (const [i, entry] of entries.entries()) {
-      const { file, before, after, patch } = entry;
-      if (before === after) continue;
-      if (before !== undefined) {
-        const backup = file + '.bak.' + id;
-        await writeFile(backup, before, { flag: 'wx', mode: 0o600 });
-        files[i].backup = backup;
-      }
-      records.push({ file, patch, before: digest(before), after: digest(after) });
+    if (dryRun || previewID !== undefined) {
+      // Bind confirmation to the paths, inputs and generated bytes, without
+      // persisting a preview or disclosing configuration values in its output.
+      const preview_id = digest([...this.files.values()].map(({ file, before, after }) => [file, digest(before), digest(after)]));
+      if (previewID !== undefined && previewID !== preview_id) throw new Error('配置或账户已变化，请重新预览后再确认。');
+      if (dryRun) return { dry_run: true, preview_id, changed: false, would_change: Boolean(changes.length), files };
     }
-    if (!records.length) return { dry_run: false, changed: false, files };
-    await mkdir(path.dirname(receipt), { recursive: true, mode: 0o700 });
-    await writeFile(receipt, JSON.stringify(records), { flag: 'wx', mode: 0o600 });
-    try { await apply(changes); }
-    catch (error) {
-      await unlink(receipt).catch(() => {});
+    if (!changes.length) return { dry_run: false, changed: false, files };
+    // A previously missing file can change which Agent configuration wins
+    // (e.g. opencode.json vs .jsonc). Recheck the scan under the login lock.
+    const checkInputs = async () => {
+      for (const { file, before, after } of this.files.values()) {
+        if ((after === undefined || before === after) && await readConfig(file) !== before) conflict();
+      }
+    };
+    // A plain address switch without bound Agents needs no extra copy of the key.
+    if (nodeSwitch && changes.length === 1 && path.basename(changes[0].file) === 'credentials.json') {
+      await apply(changes, checkInputs);
+      return { dry_run: false, changed: true, files };
+    }
+    const receipt = receiptPath(this.rootDir, id);
+    let recorded = false;
+    try {
+      await apply(changes, async () => {
+        await checkInputs();
+        const records = [];
+        for (const [i, { file, before, after, patch }] of entries.entries()) {
+          if (before === after) continue;
+          if (before !== undefined) {
+            const backup = file + '.bak.' + id;
+            await writeFile(backup, before, { flag: 'wx', mode: 0o600 });
+            files[i].backup = backup;
+          }
+          // Don't restore an old endpoint after a key or profile has changed.
+          // Undo a node switch only against the exact post-switch snapshots.
+          const login = path.basename(file) === 'credentials.json';
+          records.push({ file, patch: nodeSwitch || login ? undefined : patch, before: digest(before), after: digest(after),
+            switch_id: nodeSwitch && login ? id : undefined });
+        }
+        await mkdir(path.dirname(receipt), { recursive: true, mode: 0o700 });
+        await writeFile(receipt, JSON.stringify(records), { flag: 'wx', mode: 0o600 });
+        recorded = true;
+      }, this.expectedLogin, nodeSwitch ? receipt : undefined);
+    } catch (error) {
+      if (recorded) await unlink(receipt).catch(() => {});
+      if (!(error instanceof PartialRollback)) {
+        for (const file of files) if (file.backup) await unlink(file.backup).catch(() => {});
+      }
       throw error;
     }
     return { dry_run: false, changed: true, change_id: id, files };
   }
+}
+
+function registrationPatch(keys, actual) {
+  const entry = keys.reduce(own, actual);
+  const patch = keys.reduceRight((node, key) => ({ fields: [[key, node]] }), { expected: digest(entry) });
+  return { ...patch, mcp: true };
 }
 
 // Native clients can update unrelated state during registration. Only track
@@ -241,7 +327,7 @@ export async function recordRegistration(rootDir, file, before, after, keys) {
   if (keys.reduce(at, initial) !== undefined) conflict();
   const added = keys.reduce(at, actual);
   if (!added) conflict();
-  const patch = keys.reduceRight((node, key) => ({ fields: [[key, node]] }), { expected: digest(added) });
+  const patch = registrationPatch(keys, actual);
   const undo = reverse(patch, initial, actual);
   const id = randomUUID();
   const receipt = receiptPath(rootDir, id);
@@ -253,6 +339,20 @@ export async function recordRegistration(rootDir, file, before, after, keys) {
   return { change_id: id, backup };
 }
 
+async function checkSwitchUndo(env, login, entries) {
+  const { stageAgentSwitch } = await import('../agent-network.js');
+  const current = parseConfig(login.file, login.before), original = parseConfig(login.file, login.after);
+  const root = configDir(env);
+  const profile = login.file === path.join(root, 'credentials.json') ? 'default' : path.basename(path.dirname(login.file));
+  const scan = new ChangeSet(root);
+  await stageAgentSwitch(scan, env, { profile, apiKey: current.apiKey, baseUrl: current.baseUrl, next: original.baseUrl });
+  const expected = new Set(entries.filter(entry => entry !== login).map(entry => entry.file));
+  for (const { file, after } of scan.files.values()) {
+    if (after !== undefined && !expected.delete(file)) throw new Error('切换后新增了 Agent，请在节点页切回原地址以同步所有 Agent。');
+  }
+  if (expected.size) conflict();
+}
+
 export async function undoChange(id, { env, dryRun = false }) {
   const receipt = receiptPath(configDir(env), id);
   const raw = await readConfig(receipt);
@@ -260,6 +360,8 @@ export async function undoChange(id, { env, dryRun = false }) {
   let records;
   try { records = JSON.parse(raw); }
   catch { throw new Error('Invalid change record. Check your private backups.'); }
+  const index = records.findIndex(row => row.switch_id === id && path.basename(row.file) === 'credentials.json');
+  if (!dryRun && index >= 0) await recoverPendingSwitch(records[index].file);
   const entries = [];
   for (const item of records) {
     const { file, before, after, patch } = item;
@@ -269,14 +371,27 @@ export async function undoChange(id, { env, dryRun = false }) {
     let restored = original;
     if (current === undefined) conflict();
     if (digest(current) !== after) {
-      if (!patch) conflict();
-      const next = reverse(patch, parseConfig(file, original), parseConfig(file, current));
-      restored = next === undefined ? original : serialize(file, next, current, patch);
+      if (!patch || path.basename(file) === 'credentials.json') conflict();
+      const initial = parseConfig(file, original), actual = parseConfig(file, current);
+      if (patch.mcp && file.endsWith('.toml')) {
+        // Removing the last server also removes its implicit parent table.
+        // Comments may have been added even when the parsed document is empty.
+        const currentConfig = actual ?? {};
+        currentConfig.mcp_servers ??= {};
+        const next = reverse(patch, initial, currentConfig);
+        restored = editCodexMCP(file, current, next?.mcp_servers?.modelsell);
+      } else {
+        const next = reverse(patch, initial, actual);
+        restored = next === undefined ? original : serialize(file, next, current, patch);
+      }
     }
     entries.push({ file, before: current, after: restored });
   }
-  if (!dryRun) {
-    await apply(entries);
+  const verify = index < 0 ? undefined : () => checkSwitchUndo(env, entries[index], entries);
+  if (dryRun) {
+    if (verify) await verify();
+  } else {
+    await apply(entries, verify, undefined, verify ? receipt : undefined);
     await unlink(receipt);
   }
   return { change_id: id, dry_run: dryRun, changed: !dryRun, files: entries.map(entry => entry.file) };
