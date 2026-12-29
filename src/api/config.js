@@ -1,7 +1,7 @@
-import { readFile, mkdir, writeFile, rename, chmod } from 'node:fs/promises';
+import { readFile, mkdir, writeFile, rename, chmod, unlink, lstat, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 export const DEFAULT_BASE_URL = 'https://api.modelsell.cc';
 
@@ -17,9 +17,11 @@ export async function readJSON(file, fallback) {
 export async function saveJSON(file, value) {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${randomUUID()}.tmp`;
-  await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-  await rename(tmp, file);
-  await chmod(file, 0o600);
+  try {
+    await writeFile(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
+    await rename(tmp, file);
+    await chmod(file, 0o600);
+  } finally { await unlink(tmp).catch(() => {}); }
 }
 
 export function normalizeBase(value) {
@@ -31,12 +33,85 @@ export function normalizeBase(value) {
   return url.toString().replace(/\/+$/, '').replace(/\/v1$/, '');
 }
 
-export async function loadSettings(env, flags, cwd) {
-  const dir = configDir(env);
-  const stored = await readJSON(path.join(dir, 'credentials.json'), {});
-  const project = await readJSON(path.join(cwd, 'modelsell.json'), {});
+export function profileName(value) {
+  if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,47}$/i.test(value) ||
+      /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(value)) {
+    throw new Error('Invalid profile name. Use 1–48 letters, digits, "_" or "-", starting with a letter or digit.');
+  }
+  return value.toLowerCase();
+}
+
+async function checkProfilePath(file, directory) {
+  const info = await lstat(file).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  if (info && !(directory ? info.isDirectory() : info.isFile())) throw new Error('Expected a regular profile path: ' + file);
+}
+
+export async function profileContext(env, name) {
+  const rootDir = configDir(env);
+  const selected = name ?? env.MODELSELL_PROFILE;
+  const active = selected ?? (await readJSON(path.join(rootDir, 'active-profile.json'), {})).profile ?? 'default';
+  const profile = profileName(active);
+  const pinned = selected != null || profile !== 'default';
+  const dir = profile === 'default' ? rootDir : path.join(rootDir, 'profiles', profile);
+  if (profile !== 'default') {
+    await checkProfilePath(path.dirname(dir), true);
+    await checkProfilePath(dir, true);
+  }
+  await checkProfilePath(path.join(dir, 'credentials.json'), false);
+  return { profile, pinned, dir, rootDir };
+}
+
+export async function manageProfiles(action = 'list', name, env) {
+  const rootDir = configDir(env);
+  const current = path.join(rootDir, 'active-profile.json');
+  const active = profileName((await readJSON(current, {})).profile ?? 'default');
+  const effective = profileName(env.MODELSELL_PROFILE ?? active);
+  async function describe(name) {
+    const { dir, profile } = await profileContext(env, name);
+    const { apiKey, baseUrl } = await readJSON(path.join(dir, 'credentials.json'), {});
+    return { profile, configured: Boolean(apiKey), base_url: baseUrl ? normalizeBase(baseUrl) : null };
+  }
+  if (action === 'current' && !name) return { active, effective, ...await describe(effective) };
+  if (action === 'list' && !name) {
+    const parent = path.join(rootDir, 'profiles');
+    await checkProfilePath(parent, true);
+    const entries = await readdir(parent, { withFileTypes: true }).catch(error => {
+      if (error.code === 'ENOENT') return [];
+      throw error;
+    });
+    const profiles = [await describe('default')];
+    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (!entry.isDirectory() || entry.name === 'default') continue;
+      try { if (profileName(entry.name) !== entry.name) continue; } catch { continue; }
+      const item = await describe(entry.name);
+      if (item.configured || [active, effective].includes(entry.name)) profiles.push(item);
+    }
+    return { active, effective, profiles };
+  }
+  if (!name || !['use', 'remove'].includes(action)) throw new Error('Use profile list | current | add NAME | use NAME | remove NAME.');
+  const { profile, dir } = await profileContext(env, name);
+  const info = await describe(profile);
+  if (!info.configured && profile !== 'default') throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
+  if (action === 'use') {
+    await saveJSON(current, { profile });
+    return { ...info, active: profile, effective: env.MODELSELL_PROFILE ? effective : profile };
+  }
+  if (profile === 'default') throw new Error('Use modelsell logout --profile default to clear the default login.');
+  if (profile === active || profile === effective) throw new Error('Switch to another profile and unset any profile override before removing this login.');
+  await unlink(path.join(dir, 'credentials.json'));
+  return { removed: profile, history_preserved: true };
+}
+
+export async function loadSettings(env, flags, cwd, { project: useProject = true } = {}) {
+  const context = await profileContext(env, flags.profile);
+  const stored = await readJSON(path.join(context.dir, 'credentials.json'), {});
+  const project = useProject ? await readJSON(path.join(cwd, 'modelsell.json'), {}) : {};
   // Project files may define aliases, never a credential destination.
-  const baseUrl = normalizeBase(flags['base-url'] || env.MODELSELL_BASE_URL || stored.baseUrl || DEFAULT_BASE_URL);
-  const apiKey = env.MODELSELL_API_KEY || (stored.baseUrl === baseUrl ? stored.apiKey : '') || '';
-  return { dir, baseUrl, apiKey, project, stored };
+  const envKey = !context.pinned && env.MODELSELL_API_KEY;
+  const baseUrl = normalizeBase(flags['base-url'] || (!context.pinned && env.MODELSELL_BASE_URL) || stored.baseUrl || DEFAULT_BASE_URL);
+  const apiKey = envKey || (stored.baseUrl === baseUrl ? stored.apiKey : '') || '';
+  const identity = createHash('sha256').update(baseUrl + '\n' + apiKey).digest('hex');
+  const taskDir = path.join(context.dir, 'tasks', identity);
+  return { ...context, baseUrl, apiKey, project, stored, taskDir,
+    credentialSource: envKey ? 'environment' : apiKey ? 'stored' : 'none' };
 }

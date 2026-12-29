@@ -23,6 +23,8 @@ const catalog = {
     { model_name: 'claude-fable-5-1', category: 'text', supported_endpoint_types: ['anthropic', 'openai'] },
     { model_name: 'gemini-3.1-pro-preview', category: 'text', supported_endpoint_types: ['gemini', 'openai'] },
     { model_name: 'gemini-3.8-flash', category: 'text', supported_endpoint_types: ['gemini', 'openai'] },
+    { model_name: 'gemini-test', category: 'text', supported_endpoint_types: ['gemini'] },
+    { model_name: 'gemini-ui', category: 'text', supported_endpoint_types: ['gemini'] },
     { model_name: 'glm-5.1', category: 'text', supported_endpoint_types: ['openai'], context_length: 204800, max_output_tokens: 128000 }
   ]
 };
@@ -31,7 +33,6 @@ const json = body => new Response(JSON.stringify(body), { headers: { 'content-ty
 const fetch = async url => url.pathname === '/api/pricing'
   ? json(catalog)
   : json({ data: catalog.data.filter(m => m.model_name !== 'gpt-5.6-sol').map(m => ({ id: m.model_name })) });
-const offline = async () => { throw new Error('offline'); };
 
 test('prints help without starting interactive prompts', async () => {
   const originalLog = console.log;
@@ -117,7 +118,7 @@ test('uses USERPROFILE as home directory when HOME is not set', async () => {
     const code = await run(
       ['configure', '--target', 'codex', '--api-key', 'sk-test', '--yes'],
       { USERPROFILE: home },
-      { fetch: offline, log: () => {} }
+      { fetch, log: () => {} }
     );
     assert.equal(code, 0);
   } finally {

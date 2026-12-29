@@ -3,9 +3,9 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
 import { applyConfiguration, DEFAULT_BASE_URL, DEFAULT_TARGETS, getDefaultModel } from './config-writer.js';
-import { configDir, normalizeBase, readJSON } from './api/config.js';
+import { profileContext, normalizeBase, readJSON } from './api/config.js';
 import { API_COMMANDS, API_HELP, hiddenKey, runAPI } from './api-cli.js';
-import { AgentAccessError, loadAgentCatalog, recommendModels } from './agent-models.js';
+import { checkAgentModel, loadAgentCatalog, recommendModels } from './agent-models.js';
 
 const TRANSLATIONS = {
   en: {
@@ -19,6 +19,9 @@ const TRANSLATIONS = {
     claudeModelOption: '--claude-model <name> Model for Claude Code',
     geminiModelOption: '--gemini-model <name> Model for Gemini CLI',
     opencodeModelOption: '--<target>-model <name> Model for one target, e.g. --qwen-model',
+    profileOption: '--profile NAME       Use and pin a saved account for credential helpers.',
+    previewOption: '--dry-run            Inspect redacted file changes without writing or backing up.',
+    jsonOption: '--json               Print one non-interactive plan or result including the undo ID.',
     yesOption: '--yes                Accept defaults for omitted base URL and models',
     helpOption: '-h, --help           Show this help',
     subtitle: 'Configure Codex, Claude Code, Gemini CLI, OpenClaw, OpenCode, Qwen Code, Crush, Droid, Kimi CLI, WorkBuddy, and CodeBuddy',
@@ -41,7 +44,10 @@ const TRANSLATIONS = {
     apiKeyPrompt: 'API key',
     modelSuffix: 'model',
     updated: 'ModelSell configuration updated:',
-    catalogFallback: 'Model catalog unavailable; using built-in default models.',
+    preview: 'Preview only. No files changed.',
+    unknownSupport: 'protocol or tool support not verified',
+    containsCredential: 'contains a credential',
+    undo: 'Undo',
     chooseInvalid: 'Please choose 1-12, or type target names separated by commas, or all.',
     missingValue: 'Missing value for',
     unexpectedArgument: 'Unexpected argument',
@@ -61,6 +67,9 @@ const TRANSLATIONS = {
     claudeModelOption: '--claude-model <name> Claude Code 使用的模型',
     geminiModelOption: '--gemini-model <name> Gemini CLI 使用的模型',
     opencodeModelOption: '--<target>-model <name> 指定某个工具的模型，例如 --qwen-model',
+    profileOption: '--profile NAME       使用指定账号，凭据助手固定使用这个账号。',
+    previewOption: '--dry-run            预览脱敏的文件变更，不写文件或备份。',
+    jsonOption: '--json               非交互输出 JSON 计划或结果，实际变更附撤销编号。',
     yesOption: '--yes                对未提供的基础 URL 和模型使用默认值',
     helpOption: '-h, --help           显示帮助',
     subtitle: '配置 Codex、Claude Code、Gemini CLI、OpenClaw、OpenCode、Qwen Code、Crush、Droid、Kimi CLI、WorkBuddy 和 CodeBuddy',
@@ -83,7 +92,10 @@ const TRANSLATIONS = {
     apiKeyPrompt: 'API 密钥',
     modelSuffix: '模型',
     updated: 'ModelSell 配置已更新:',
-    catalogFallback: '无法获取模型目录，使用内置默认模型。',
+    preview: '预览完成，未写入文件。',
+    unknownSupport: '协议或工具能力未完全验证',
+    containsCredential: '包含密钥',
+    undo: '撤销',
     chooseInvalid: '请选择 1-12，或输入以逗号分隔的工具名，或 all。',
     missingValue: '缺少参数值',
     unexpectedArgument: '不支持的参数',
@@ -112,6 +124,9 @@ ${t.options}
   ${t.claudeModelOption}
   ${t.geminiModelOption}
   ${t.opencodeModelOption}
+  ${t.profileOption}
+  ${t.previewOption}
+  ${t.jsonOption}
   ${t.yesOption}
   ${t.helpOption}
 ${API_HELP}`.trim();
@@ -123,7 +138,15 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
   const t = getTranslations(env);
   const command = argv[0] && !argv[0].startsWith('-') ? argv[0] : 'configure';
   const args = argv[0] && !argv[0].startsWith('-') ? argv.slice(1) : argv;
-  const flags = parseArgs(args, t);
+  let flags;
+  try { flags = parseArgs(args, t); }
+  catch (error) {
+    if (!args.includes('--json')) throw error;
+    // Malformed arguments can contain credentials. Do not echo their values.
+    const message = error.message.startsWith(t.missingValue) ? error.message : t.unexpectedArgument;
+    writeLine(io, JSON.stringify({ error: { message } }));
+    return 1;
+  }
   const help = helpText(t);
 
   if (flags.help || command === 'help') {
@@ -135,15 +158,18 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
     throw new Error(`${t.unknownCommand}: ${command}\n\n${help}`);
   }
 
-  const interactive = !flags.yes;
-  let rl;
+  const interactive = !flags.yes && !flags.json && !flags.dryRun;
+  let rl, apiKey;
   // No readline terminal may be attached while the secret is entered.
-  const question = io.question ?? (interactive ? async prompt => {
+  const question = interactive ? io.question ?? (async prompt => {
     rl ||= createInterface({ input, output });
     return rl.question(prompt);
-  } : undefined);
+  }) : undefined;
 
+  const redact = value => apiKey ? value.split(apiKey).join('[REDACTED]') : value;
+  const printJSON = data => writeLine(io, JSON.stringify(data, (_, value) => typeof value === 'string' ? redact(value) : value, 2));
   try {
+    if (flags.json && !flags.target && !flags.yes && !flags.dryRun) throw new Error('Specify --target or use --yes for all targets.');
     if (question) {
       writeLine(io, renderBanner({ color: supportsColor(env), t }));
     }
@@ -151,27 +177,29 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
     const targets = flags.target
       ? parseTargets(flags.target, t)
       : await chooseTargets(question, io, t);
-    if (flags.useLogin && (flags.apiKey || env.MODELSELL_API_KEY)) throw new Error('Choose one credential source. Unset MODELSELL_API_KEY to use --use-login.');
-    const saved = flags.useLogin ? await readJSON(path.join(configDir(env), 'credentials.json'), {}) : {};
-    const defaultBase = env.MODELSELL_BASE_URL || saved.baseUrl || DEFAULT_BASE_URL;
-    const baseUrl = normalizeBase(flags.baseUrl || (question && !flags.yes
+    const homeDir = resolveHomeDir(env);
+    if (!homeDir) throw new Error('A user home directory is required.');
+    const context = await profileContext({ ...env, HOME: homeDir }, flags.profile);
+    const envKey = context.pinned ? undefined : env.MODELSELL_API_KEY;
+    const useLogin = flags.useLogin || (!flags.apiKey && !envKey && (context.pinned || flags.dryRun));
+    if (useLogin && (flags.apiKey || envKey)) throw new Error('Choose one credential source. Unset MODELSELL_API_KEY to use --use-login.');
+    const saved = useLogin || context.pinned ? await readJSON(path.join(context.dir, 'credentials.json'), {}) : {};
+    const defaultBase = (!context.pinned && env.MODELSELL_BASE_URL) || saved.baseUrl || DEFAULT_BASE_URL;
+    const baseUrl = normalizeBase(flags.baseUrl || (question
       ? await askWithDefault(question, t.baseUrlPrompt, defaultBase)
       : defaultBase));
-    if (flags.useLogin && (!saved.apiKey || saved.baseUrl !== baseUrl)) throw new Error('No saved login for this origin. Use modelsell login privately.');
-    let apiKey = flags.apiKey || env.MODELSELL_API_KEY || saved.apiKey;
+    if (useLogin && (!saved.apiKey || saved.baseUrl !== baseUrl)) throw new Error('No saved login for this origin. Use modelsell login privately.');
+    if (context.pinned && saved.apiKey && saved.baseUrl !== baseUrl) throw new Error('This profile is already bound to another API origin. Choose a separate profile.');
+    apiKey = flags.apiKey || envKey || saved.apiKey;
     if (!apiKey && !io.question && interactive) {
       rl?.close(); rl = undefined;
       apiKey = await hiddenKey(input, process.stderr);
     } else if (!apiKey) apiKey = await askRequired(question, io, t.apiKeyPrompt, t);
     if (!apiKey || /\s/.test(apiKey)) throw new Error('A single API key is required.');
     const models = {};
-    // Defaults follow the live catalog (and the key's model list) so new releases need no CLI update.
-    let recommendations;
-    try { recommendations = recommendModels(await loadAgentCatalog({ baseUrl, apiKey, fetch: io.fetch })); }
-    catch (error) {
-      if (error instanceof AgentAccessError || flags.useLogin) throw error;
-      recommendations = recommendModels(); writeLine(io, t.catalogFallback);
-    }
+    const checks = {};
+    const catalog = await loadAgentCatalog({ baseUrl, apiKey, fetch: io.fetch });
+    const recommendations = recommendModels(catalog);
 
     for (const target of targets) {
       const flagName = `${target}Model`;
@@ -180,23 +208,40 @@ export async function run(argv = process.argv.slice(2), env = process.env, io = 
       models[target] = flags[flagName] || flags.model || (question && !flags.yes && target !== 'openclaw'
         ? await askWithDefault(question, `${displayName(target)} ${t.modelSuffix}`, defaultModel)
         : defaultModel);
+      const check = checkAgentModel(target, models[target], catalog);
+      if (!check.compatible) {
+        const alternative = getDefaultModel(target, recommendations);
+        throw new Error('No compatible authorized model for ' + displayName(target) + '. ' + check.reason +
+          (alternative ? ' Try ' + alternative + '.' : ''));
+      }
+      checks[target] = check;
+      // Include an explicit non-featured selection with its actual routing metadata.
+      if (!['codex', 'claude', 'gemini'].includes(target) && !recommendations.textModels.some(m => m.id === models[target])) {
+        const item = catalog.find(m => m.id === models[target]);
+        recommendations.textModels.push({ ...item, name: item.id });
+      }
     }
 
-    const results = await applyConfiguration({
-      homeDir: resolveHomeDir(env),
-      targets,
-      apiKey,
-      baseUrl,
-      models,
-      recommendations,
-      env
+    const result = await applyConfiguration({
+      homeDir, targets, apiKey, baseUrl, models, recommendations, env,
+      dryRun: flags.dryRun, configDir: context.dir, profile: context.profile, rootDir: context.rootDir
     });
-
-    writeLine(io, t.updated);
-    for (const result of results) {
-      writeLine(io, `- ${displayName(result.target)}: ${result.files.join(', ')}`);
+    const report = { ...result, profile: context.profile, base_url: baseUrl, scope: 'user', models, checks };
+    const log = value => writeLine(io, redact(value));
+    if (flags.json) printJSON(report);
+    else {
+      log(flags.dryRun ? t.preview : t.updated);
+      for (const target of targets) log('- ' + displayName(target) + ': ' + models[target] + ' (' + checks[target].endpoint +
+        (checks[target].verified ? ')' : ', ' + t.unknownSupport + ')'));
+      for (const file of result.files) log('  ' + file.action + ' ' + file.path + ' [' + file.fields.join(', ') + ']' +
+        (file.writes_credentials ? ' (' + t.containsCredential + ')' : ''));
+      if (result.change_id) log(t.undo + ': modelsell undo ' + result.change_id);
     }
     return 0;
+  } catch (error) {
+    if (!flags.json) throw error;
+    printJSON({ error: { message: error.message } });
+    return 1;
   } finally {
     rl?.close();
   }
@@ -236,6 +281,10 @@ function parseArgs(args, t) {
     const arg = args[index];
     if (arg === '-h' || arg === '--help') {
       flags.help = true;
+    } else if (arg === '--dry-run') {
+      flags.dryRun = true;
+    } else if (arg === '--json') {
+      flags.json = true;
     } else if (arg === '--use-login') {
       flags.useLogin = true;
     } else if (arg === '--yes' || arg === '-y') {
@@ -244,7 +293,7 @@ function parseArgs(args, t) {
       const separator = arg.indexOf('=');
       const rawKey = arg.slice(2, separator < 0 ? undefined : separator);
       const inlineValue = separator < 0 ? undefined : arg.slice(separator + 1);
-      if (!['target', 'api-key', 'base-url', 'model', ...DEFAULT_TARGETS.map(target => target + '-model')].includes(rawKey)) {
+      if (!['target', 'api-key', 'base-url', 'profile', 'model', ...DEFAULT_TARGETS.map(target => target + '-model')].includes(rawKey)) {
         throw new Error(`${t.unexpectedArgument}: --${rawKey}`);
       }
       const key = toCamelCase(rawKey);

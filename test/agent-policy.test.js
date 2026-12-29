@@ -61,12 +61,19 @@ test('provider provisioning stops before writing any target if access cannot be 
 test('a restricted key only configures authorized defaults, using private backups and the selected directory', async t => {
   const env = await settings(t);
   const messages = [];
+  const settingsFile = path.join(env.WORKBUDDY_CONFIG_DIR, 'models.json');
+  await saveJSON(settingsFile, [{ id: 'custom', url: saved.baseUrl + '/v1/chat/completions', name: 'old' }]);
   for (let i = 0; i < 2; ++i) {
     await run([...base, '--target', 'workbuddy'], env, { fetch: get(scoped), log: text => messages.push(text) });
   }
   assert.ok(!messages.join('').includes(saved.apiKey));
   const files = await readdir(env.WORKBUDDY_CONFIG_DIR);
+  // The first change must back up the old record. An identical second run
+  // should not leave an extra copy of the new credential on disk.
   assert.equal(files.length, 2);
+  const backup = files.find(name => name.startsWith('models.json.bak.'));
+  assert.equal(JSON.parse(await readFile(path.join(env.WORKBUDDY_CONFIG_DIR, backup), 'utf8'))[0].name, 'old');
+  assert.equal(JSON.parse(await readFile(settingsFile, 'utf8'))[0].apiKey, saved.apiKey);
   for (const file of files) {
     const filename = path.join(env.WORKBUDDY_CONFIG_DIR, file);
     if (process.platform !== 'win32') assert.equal((await stat(filename)).mode & 0o777, 0o600);

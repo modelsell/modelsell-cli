@@ -1,5 +1,8 @@
 # ModelSell CLI 模型调用指南
 
+本文适用于 0.7.0。请将 `MODEL_ID`、`TASK_ID`、`REQUEST_ID` 等占位符替换为实际值。
+调用模型时，`run` 和 `decide` 省略 `--dry-run` 会提交请求，可能产生费用。预览可以读取目录、授权信息和指定的 JSON 输入文件，返回 `submit: false` 时不会提交生成或决策。
+
 `modelsell agent` 显示接入计划，指定 `--install` 才会注册客户端工具。单独运行 `modelsell`、`modelsell configure` 或 `modelsell config` 会进入模型供应商配置流程。
 
 ## 安装
@@ -12,7 +15,7 @@ npm install -g modelsell-cli
 modelsell --version
 ```
 
-核对本机版本。需要切换已保存的登录地址时，请运行 `modelsell login --base-url https://api.modelsell.cc`，按提示输入密钥。
+`modelsell upgrade --check --json` 匿名查询 npm 的稳定版本，列出当前安装、PATH 中的候选路径和更新建议。它只做检查，不会替换程序。
 
 ### 从源码安装
 
@@ -25,20 +28,21 @@ modelsell --version
 ```
 
 也可直接运行 `node bin/modelsell.js`，或使用 `npm run build` 生成的独立程序。
-打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.6.1.tgz` 安装。
+生成独立程序后，运行 `npm run package:release` 可在 `dist/` 中生成发布包。打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.7.0.tgz` 安装。
 发布文件同时提供 `SHA256SUMS`，可用于核对下载完整性。
 
 ### 从一句话开始
 
 > 请阅读 https://modelsell.com/agent.md ，给当前 Agent 接入 ModelSell，保留主模型，引导我私下登录，按任务挑选授权模型，先预览请求。
 
-[工具接入目录](https://modelsell.com/zh/agent-tools)收录本地 MCP、按站点启用的远程 MCP、主模型配置、手动 API 和 Python SDK 接入。通过 `modelsell agent --json` 获取当前版本的完整列表，`install_supported` 表示 CLI 是否可以代为登记本地服务。以下命令适用于 0.6.0 及以上版本。先用 `modelsell --version` 核对版本。旧版可手动注册 `modelsell mcp`。
+[工具接入目录](https://modelsell.com/zh/agent-tools)收录本地 MCP、按站点启用的远程 MCP、主模型配置、手动 API 和 Python SDK 接入。通过 `modelsell agent --json` 获取当前版本的完整列表，`install_supported` 表示 CLI 是否可以代为登记本地服务。旧版可手动注册 `modelsell mcp`。
 
 ```sh
 modelsell agent --json
 modelsell agent claude --json
 modelsell agent openai-agents-sdk --read-only --json
-modelsell agent codex --install --read-only
+modelsell agent codex --install --read-only --dry-run --json
+modelsell agent codex --install --read-only --json
 modelsell login
 modelsell status --json
 modelsell models --type text --compact --json
@@ -49,11 +53,37 @@ modelsell run MODEL_ID -p "Hello" --dry-run --json
 
 上例只给 Codex 注册只读工具。要给 Claude Code 或 WorkBuddy 注册，请将 `codex` 改为 `claude` 或 `workbuddy`。不加 `--install` 只显示计划。首次注册时省略 `--read-only` 会开放可计费的请求工具。已有不同配置时请在客户端审阅后调整。
 
-检查 `authenticated: true`、`scope: "api-key"`，把示例中的 `MODEL_ID` 换成该列表中的文本模型 ID。首次设置以 `submit: false` 为终点。变更默认供应商才需要 `configure`。MCP 输入里的 `@` 按文字处理，文件通过 `files` 显式指定。
+检查 `authenticated: true`、`scope: "api-key"`，把示例中的 `MODEL_ID` 换成该列表中的文本模型 ID。首次设置以 `submit: false` 为终点。变更默认供应商才需要 `configure`。
+
+### 检测客户端、预览和撤销配置
+
+`agent detect` 根据本地可执行文件、配置和 MCP 注册信息识别客户端。`doctor --offline` 还会检查 PATH 中的重复安装、凭据来源、配置冲突和本机 MCP 握手。握手成功只说明当前 CLI 能响应，重启客户端后还需在客户端里确认连接。
+
+```sh
+modelsell agent detect --json
+modelsell doctor --offline --json
+modelsell models --type openai-response --compact --json
+modelsell doctor --target codex --model CODEX_MODEL_ID --json
+modelsell agent --installed --install --dry-run --json
+modelsell configure --target codex --use-login --yes --dry-run --json
+```
+
+- 联网诊断会查询模型目录、当前 Key 授权和额度。指定 `--target` 和 `--model` 可以检查协议兼容性。上例的 `CODEX_MODEL_ID` 需要选用支持 `openai-response` 和工具调用的授权文本模型。诊断不会调用模型。请检查 `ok`、`warnings` 和 `errors`，发现错误时退出码非零。
+- `agent --installed --install` 只为检测到且可自动注册的客户端补装**只读 MCP**。已有注册或冲突会跳过，其他客户端按 `manual` 提示手动接入。可以用 `--target codex` 限定范围。
+- `configure` 会改供应商配置。`--use-login` 复用同一 API 地址上的登录，`--yes` 接受默认选项。去掉 `--dry-run` 前核对目标、模型和 `files`，特别留意 `writes_credentials`。部分客户端需要将 Key 写入配置，备份也可能含有密钥。
+
+实际写入后请保存返回的 `change_id`。批量安装时每个客户端分别返回结果。用同一配置目录预览撤销，确认后再执行。
+
+```sh
+modelsell undo CHANGE_ID --dry-run --json
+modelsell undo CHANGE_ID --json
+```
+
+撤销会检查受管字段，遇到后续修改导致的冲突会停止。若客户端自行注册后 CLI 无法验证写入位置，结果会给出 `verified: false` 和 `manual_undo`，请按提示在原客户端手动移除。
 
 ## 按需选择模型
 
-`recommend` 识别 `text`、`coding`、`image`、`image-edit`、`video`、`image-to-video`、`reference-to-video`、`speech`、`music`、`transcription`、`embeddings`、`rerank` 和 `3d`。例如 `modelsell recommend 图生视频 --modality image --limit 3 --json`。优先看任务协议用 `--priority fit`，看站内推荐用 `--priority featured`，按可比的估算上限排序用 `--priority cost`。
+`recommend` 识别 `text`、`coding`、`image`、`image-edit`、`video`、`image-to-video`、`reference-to-video`、`speech`、`music`、`transcription`、`embeddings`、`rerank`、`decision` 和 `3d`。例如 `modelsell recommend 图生视频 --modality image --limit 3 --json`。优先看任务协议用 `--priority fit`，看站内推荐用 `--priority featured`，按可比的估算上限排序用 `--priority cost`。
 
 按量模型要提供每次的 `--input-tokens`、`--output-tokens`，按次或按图模型用 `--quantity`。动态计费、缺少费率或参数时，`estimated_usd` 为 `null`。设置 `--budget-usd` 会移除价格未知和超出估算预算的候选。它只用于筛选，实际费用仍取决于分组、供应商、缓存和用量。需要硬性限额时，在控制台配置专用 Key 额度。用 `modelsell quota --json` 核对 Key 的服务器额度。
 
@@ -76,9 +106,27 @@ modelsell schema gpt-image-2 --json
 自动化环境使用 `MODELSELL_API_KEY`，也可把密钥通过标准输入传给
 `modelsell login --key-stdin`。不要把真实密钥写进项目文件。
 
-API 地址默认 `https://api.modelsell.cc`，可以通过 `MODELSELL_BASE_URL` 或
-`--base-url` 指定；结尾的 `/v1` 会自动去掉。存储的密钥只用于登录时的地址。
-显式设置环境变量密钥时，它用于本次指定的地址。
+API 地址默认 `https://api.modelsell.cc`，结尾的 `/v1` 会自动去掉。要更新已保存的地址，可运行 `modelsell login --profile default --base-url https://api.modelsell.cc` 并重新输入密钥。单次使用 `--base-url` 切换地址时，CLI 不会把已保存的密钥带到新地址。
+
+### 多账号和临时切换
+
+```sh
+modelsell profile add work --base-url https://api.modelsell.cc
+modelsell profile list --json
+modelsell status --profile work --json
+modelsell profile use work
+modelsell profile current --json
+modelsell models --profile default --compact --json
+modelsell profile use default
+```
+
+`profile add` 会验证并保存 Key，保留原先选中的账号。自动化可加 `--key-stdin`。要更新已有账号，用 `modelsell login --profile work`。账号名使用 1 到 48 个英文字母、数字、下划线或短横线，以字母或数字开头，统一转为小写。`default` 沿用原凭据文件，其余账号保存在配置目录的 `profiles/NAME/` 下。配置根目录可用 `MODELSELL_CONFIG_DIR` 指定。
+
+调用时依次采用 `--profile NAME`、`MODELSELL_PROFILE`、`profile use` 保存的选择、`default`。`profile current` 中的 `active` 是保存的选择，`effective` 包含环境变量的影响。显式指定账号（包括 `default`）或选中非默认账号时，CLI 忽略 `MODELSELL_API_KEY` 和 `MODELSELL_BASE_URL`。只有未指定账号且当前为 `default` 时才采用这两个环境变量，环境密钥会用于本次指定的地址。
+
+`modelsell logout --profile work` 清除该账号的本地登录。移除非默认账号也可用 `modelsell profile remove work`，须先切到其他账号，并取消指向它的环境覆盖。两种操作都保留任务历史，也不会撤销平台上的 Key。
+
+### 确认授权范围
 
 `models` 实时合并公开模型信息和 `/v1/models` 返回的 Key 可用列表。
 使用默认地址时，CLI 从 `https://modelsell.cc/api/pricing` 匿名读取公开模型信息。
@@ -86,6 +134,50 @@ API 地址默认 `https://api.modelsell.cc`，可以通过 `MODELSELL_BASE_URL` 
 登录后默认展示该 Key 的模型；未登录或加 `--all` 时展示公开目录。
 公开目录可见不等于 Key 有权限，实际调用仍由网关执行权限与计费检查。
 `--type` 支持类别、输出模态或端点类型，例如 `video`、`image`、`3d`、`anthropic`。
+
+## 结构化决策
+
+同一份输入可以同时做判断、分类和评分。先用 `recommend decision`（也可用 `recommend 决策`）查看当前 Key 的候选模型，再用 `decide` 预览。对于同时支持聊天和决策的模型，使用 `decide` 可以明确选择决策接口。
+
+```sh
+modelsell recommend decision --json
+modelsell decide gpt-6-luna --input '已付款但订单仍显示未支付' \
+  --question '是否涉及付款？' \
+  --question '{"name":"team","instructions":"转交哪个团队？","choices":["billing","support"]}' \
+  --dry-run --json
+```
+
+`--input` 在这里接收一份文本，也可改用 `-p`。重复 `--question` 添加题目。纯文本表示判断题，未命名时按位置生成 `q1`、`q2` 等名字。对象用 `instructions` 描述问题，`choices` 给出互斥分类，`levels` 按从低到高列出评分等级。分类和评分至少各需两个不同的选项。输入中的 `@` 按字面量处理。
+
+CLI 根据模型列出的协议和输入选择一个兼容接口，排除 `catalog_only` 中的协议。也可以用 `--endpoint` 固定协议。下表列出默认路径，实际请求请核对预览中的 `path`。
+
+| 协议 | POST 路径 | 请求结构 |
+| --- | --- | --- |
+| `openai-decisions` | `/v1/decisions` | `input` 与有序 `questions` 数组，判断题类型为 `predicate` |
+| `typesafe-systemone` | `/v1/systemone` | `state` 与按名称索引的 `questions` 对象，判断题类型为 `noul` |
+| `gemini-decisions` | `/v1beta/decisions` | `input` 与按名称索引的 `questions` 对象，判断题类型为 `noul` |
+
+`--input-file FILE` 或 `--input-file -` 接受完整 JSON。`questions` 可用数组或以题名为键的对象。题名必须唯一。输入和题目各提供一次，避免同时在文件和命令行重复指定。
+
+```sh
+modelsell decide typesafe/jev-1.16 --endpoint typesafe-systemone \
+  --input-file - --dry-run --json <<'JSON'
+{
+  "state": {"paid": true, "hours_waiting": 24},
+  "questions": {
+    "urgent": "是否需要优先处理？",
+    "priority": {"instructions": "评估紧急程度", "levels": ["低", "中", "高"]}
+  }
+}
+JSON
+
+modelsell decide gemini-decision-1 --endpoint gemini-decisions \
+  --input '登录后页面空白' --question '是否涉及技术故障？' --dry-run --json
+```
+
+确认模型和费用后去掉 `--dry-run`。`--json` 返回 `endpoint`、按题名标识的 `answers`、原始 `response` 以及服务端提供的 `usage`。判断题保留 `probability`，阈值由业务决定。分类和评分分别返回 `choice` 和 `score`，有概率分布时还会返回 `probabilities`。拒答保留为 `type: "refusal"`，缺少答案会报错。`--output FILE` 只保存原始响应。
+
+`decide` 使用同步请求，需要有效登录才能提交。它不支持 `--stream`、`--no-wait`、`--path` 或媒体文件快捷参数。要预览带其他原生字段的请求，可用 `modelsell run MODEL_ID --endpoint openai-decisions --input-file request.json --dry-run --json`，并按对应协议提供请求体。
 
 ## 运行模型
 
@@ -100,7 +192,7 @@ modelsell run gpt-image-2 -p '清晨海边的小屋，水彩风格' --download .
 
 # 视频：默认等待任务完成，也可以只提交
 modelsell run grok-imagine-video -p '镜头缓慢越过海面' --no-wait --json
-modelsell wait <返回的任务ID> --download ./videos --json
+modelsell wait TASK_ID --download ./videos --json
 
 # Seedance 原生协议与复杂参数
 modelsell run doubao-seedance-2-0-260128 \
@@ -138,13 +230,13 @@ modelsell run mj_imagine -p 'a watercolor village' --json
 
 ```sh
 # tools / 多轮消息 / 多模态内容可以完整透传
-modelsell run <模型ID> --endpoint anthropic --input-file request.json --json
+modelsell run MODEL_ID --endpoint anthropic --input-file request.json --json
 
 # 标准输入 JSON
-cat request.json | modelsell run <模型ID> --input-file - --json
+cat request.json | modelsell run MODEL_ID --input-file - --json
 
 # 不提交，查看实际请求形状
-modelsell run <模型ID> -p '原样保留的提示词' --dry-run --json
+modelsell run MODEL_ID -p '原样保留的提示词' --dry-run --json
 ```
 
 `-p` 只按协议放入 `messages`、`input`、`contents` 或 `content` 等字段；
@@ -156,22 +248,49 @@ Anthropic 缺省 `max_tokens` 为 4096，可显式覆盖。
 这些帮助可能不完整，也不保证同一协议的每个模型都支持每个可选参数。
 未知 `--flag` 会报错；已核实的供应商专有字段可以用 `-i` 或 JSON 文件透传。
 
+### 多张图片、参考视频和音频
+
+在 `run` 中重复 `--ref-image`、`--ref-video`、`--ref-audio`，同类素材按传入顺序排列。先查看 `schema` 返回的输入模态和协议，再预览映射后的字段。不要对同一组素材同时指定快捷参数和原生字段。
+
+```sh
+# Seedream 5.5 多图输入
+modelsell run dola-seedream-5-5-261028 -p '把第一张图的杯子放到第二张图的桌面上' \
+  --ref-image ./cup.png --ref-image ./desk.jpg --dry-run --json
+
+# Seedance 原生协议，视频需换成当前账号可访问的素材
+modelsell run doubao-seedance-2-6-flash-261215 --endpoint seedance2-native-video \
+  -p '沿参考视频的镜头轨迹拍摄图片中的展品，保留环境声' \
+  --ref-image ./display.png --ref-video asset://VIDEO_ID \
+  --ref-audio ./ambient.wav --dry-run --json
+
+# 仅用于支持 openai-image-edit 的授权图片编辑模型
+modelsell run EDIT_MODEL --endpoint openai-image-edit -p '把两件商品放在同一张桌子上' \
+  --file 'image[]=./a.png' --file 'image[]=./b.png' --dry-run --json
+```
+
+- Seedream 5.5 普通模式最多 10 张图片，图层分解模式限一张。
+- Seedance 参考视频须用已托管的 HTTP(S) URL 或 `asset://` 资源 ID。支持的图片和音频还可以用本地文件。CLI 不会自动把本地视频上传成可访问的链接。
+- OpenAI 图片编辑可重复 `--ref-image`，也可传原生 JSON `images` 数组，每项使用 `image_url` 或 `file_id`。最多 16 张，不能同时使用 `mask` 和 `markup`。不要混用 JSON 图片和 multipart 上传。
+- Gemini 的 `inlineData.data` 需要纯 Base64。对支持的 `generateContent` 接口，CLI 会把本地参考文件或 data URI 转换为相应的 `inlineData`。
+
+`--dry-run` 会保留本地参考文件的路径，不读取这些文件的内容。正式提交前要自行核对文件、素材使用权限和供应商限制。
+
 ### 文件、音频和资源上传
 
-JSON 参数中的显式 `@./file` 会转换成 data URI；普通路径字符串不会自动读取。
+`run` 的普通 JSON 参数中的显式 `@./file` 会转换成 data URI；普通路径字符串不会自动读取。
 `@@text` 表示字面量 `@text`。这种方式要求模型支持 data URI，单个本地文件最多 100 MiB。
 它不会自动上传到公共 CDN。
 
 ```sh
-modelsell run <图片模型> -p '保留人物，替换背景' -i image=@./photo.png --json
+modelsell run IMAGE_MODEL -p '保留人物，替换背景' -i image=@./photo.png --json
 
 # 图片编辑和语音识别使用 multipart 文件字段
-modelsell run <图片编辑模型> --endpoint openai-image-edit \
+modelsell run EDIT_MODEL --endpoint openai-image-edit \
   --file image=./photo.png -p '替换为蓝色背景' --download ./edited
-modelsell run <语音识别模型> --endpoint transcription --file file=./speech.wav --json
+modelsell run ASR_MODEL --endpoint transcription --file file=./speech.wav --json
 
 # 语音合成返回二进制，提交前必须指定输出文件
-modelsell run <语音合成模型> --endpoint speech -p '你好，世界' \
+modelsell run SPEECH_MODEL --endpoint speech -p '你好，世界' \
   -i voice=alloy --output ./speech.mp3 --json
 ```
 
@@ -187,9 +306,9 @@ MiMo 音频模型使用 Chat Completions；请根据其文档通过 JSON 文件�
 
 ```sh
 modelsell request /v1/responses/compact --method POST --input-file compact.json --json
-modelsell request /v1/videos/<视频ID>/remix --method POST --input-file remix.json --json
+modelsell request /v1/videos/VIDEO_ID/remix --method POST --input-file remix.json --json
 modelsell request /mj/submit/action --method POST --input-file mj-action.json --json
-modelsell request /api/assets/<资源ID> --json
+modelsell request /api/assets/ASSET_ID --json
 ```
 
 `request` 默认 GET，不依赖模型目录，支持 GET/POST/PUT/PATCH/DELETE/HEAD、JSON、
@@ -197,34 +316,54 @@ multipart、自定义协议头、SSE 和二进制输出。`--path` 也可以覆�
 只接受配置地址上的相对路径，不向模型元数据提供的外部主机转发 Key。
 未在 Modelsell 服务端实现的能力不会由 CLI 自动补齐。
 
-`modelsell realtime <模型ID>` 连接 `/v1/realtime?model=...`，标准输入每行一个
+`modelsell realtime MODEL_ID` 连接 `/v1/realtime?model=...`，标准输入每行一个
 原生 JSON 事件，标准输出每行一个服务器事件。支持会话配置、音频追加与工具事件，
 不会启动麦克风采集。输入 EOF 后继续接收，直到服务器关闭、超时或 Ctrl+C；
 音频编码与结束事件由调用者按协议提供。
 
 ## 异步任务与结果
 
-CLI 适配通用视频、OpenAI Video、Seedance、Tripo、Suno、Midjourney 及异步图片的
+CLI 适配通用视频、OpenAI Video、Seedance、Tripo、TokenHub 3D、火山方舟 3D、Suno、Midjourney 及异步图片的
 任务形状，默认每 2 秒轮询，最长等待 600 秒。可用 `--poll-interval` / `--timeout` 调整。
 
 ```sh
-modelsell show <任务ID> --json
-modelsell wait <任务ID> --timeout 1200 --json
+modelsell show TASK_ID --json
+modelsell wait TASK_ID --timeout 1200 --json
 modelsell history --limit 20 --json
 
 # 其他机器创建的任务，或自定义原生任务
-modelsell wait <任务ID> --fetch-path '/v1/videos/{task_id}' --json
+modelsell wait TASK_ID --fetch-path '/v1/videos/{task_id}' --json
 ```
 
-任务记录保存在配置目录的 `tasks/`，按 API 地址和任务 ID 隔离，权限为 0600；
-记录包含服务器响应，可能包含生成内容。`history` 仅为本机记录，不是账户全部历史。
-`logout` 清除持久登录信息，不删除任务记录；环境变量密钥仍由当前 shell 管理。
+`history` 列出本机保存的任务。0.7.0 起，记录在所选账号的 `tasks/` 下按 API 地址和 Key 的组合指纹隔离。更换 Key 后，旧记录不会出现在新 Key 的列表中。恢复任务请使用原账号、原 API 地址和原 Key。记录权限为 0600，可能包含生成内容和临时下载链接。
+
+升级前的记录没有按 Key 隔离。仅本地 CLI 的 `default` 账号可显式使用 `--legacy`，请先确认记录归属。`history` 读取本地记录，`show` 和 `wait` 会用当前凭据向网关查询。
+
+```sh
+modelsell history --profile default --legacy --json
+modelsell show TASK_ID --profile default --legacy --json
+modelsell wait TASK_ID --profile default --legacy --json
+```
 
 提交 POST 不自动重试。GET 轮询遇到 429/502/503/504 会在等待窗口内重试。
 超时返回非零退出码和任务 ID，使用 `wait` 恢复；不要因客户端超时重复提交。
 `--no-wait` 表示已提交，不能当作生成成功。
 
-`--json` 非流式输出包含 `model`、`outputs`、`response`、`elapsed_ms`，
+### 3D 和 Suno 的查询方式
+
+```sh
+modelsell run hy-3d-3.6 -p '一张木椅' -i generate_type=Geometry --dry-run --json
+modelsell schema suno_stem_all --json
+modelsell run suno_stem_all --continue-clip-id CLIP_ID --dry-run --json
+```
+
+- TokenHub 3D 使用 `POST /v1/api/3d/query` 查询。自动轮询、`show` 和 `wait` 从本机记录取出原始 `model` 和 `id`，不会再次提交生成。`--fetch-path` 会改用 GET，请为这类任务保留原记录。
+- Suno 的路由和参数随操作变化。`suno_stem` 和 `suno_stem_all` 分别请求两轨和十二轨分离，`--continue-clip-id` 填入已完成作品的片段 ID，不能用任务 ID 替代。请只处理有权使用的音频。
+- 如果 Suno 返回多个子任务，`task_ids` 包含各子任务 ID。用顶层 `task_id` 配合 `wait` 恢复整组查询。`status: "partial"` 表示部分成功，`outputs` 只列出已完成的结果，失败详情见 `response`。
+
+### 保存和下载
+
+非流式模型调用的 `--json` 输出默认包含 `model`、`outputs`、`response`、`elapsed_ms`，
 异步任务另有 `task_id`、`status`、`fetch_path`。`response` 保留原生响应。
 `--stream --json` 和 `realtime` 输出 JSONL 事件；错误也会输出错误对象并返回非零状态。
 进度信息写到 stderr，可以安全管道处理 stdout。
@@ -234,6 +373,29 @@ modelsell wait <任务ID> --fetch-path '/v1/videos/{task_id}' --json
 默认不覆盖文件，可用 `--force` 明确替换。视频等二进制采用流式写盘。
 直接下载使用 `modelsell download URL --output FILE`。
 外部下载地址不会收到 API Key；带认证请求不自动跟随重定向。
+
+媒体结果较大时可以用 `--compact --json` 省略内嵌响应。例如 `modelsell wait TASK_ID --download ./media --compact --json`。下载成功后 `artifacts` 给出文件路径、字节数和媒体类型。若原始结果包含内嵌媒体且没有另存文件，CLI 将响应保存在当前账号配置目录的 `results/`，并返回 `raw_file`。请妥善保存这些文件。
+
+## 本地 MCP
+
+用 `modelsell mcp --read-only --profile work` 启动绑定到 `work` 的 stdio 服务。自动注册时也可指定 `modelsell agent codex --install --read-only --profile work`。切换当前账号不会改变已显式绑定的服务。
+
+只读服务开放状态、模型发现、参数、推荐、估价和 Key 额度查询。`modelsell_run_model` 和 `modelsell_decide` 只接受 `dry_run: true` 的预览。日志、任务查询、历史和原生请求工具不对只读服务开放。以下是 `modelsell_decide` 的工具参数示例。
+
+```json
+{
+  "model": "gpt-6-luna",
+  "input": "已付款但订单仍显示未支付",
+  "questions": {"billing": "是否涉及付款？"},
+  "dry_run": true
+}
+```
+
+完整服务可提交计费请求和访问显式指定的文件。请先确认费用和文件授权。
+
+- `modelsell_run_model` 的 `input` 中 `@` 按文字处理。明确提供 `ref_image`、`ref_video`、`ref_audio` 数组，或通过 `files` 指定 multipart 字段，如 `{"image[]":["./a.png","./b.png"]}`。
+- 长任务可用 `wait: false` 先取得 `task_id`，然后用 `modelsell_get_task` 和 `wait: true` 恢复轮询。`modelsell_logs` 可按 `request_id` 查询近期记录，`by_model: true` 只返回汇总。
+- `modelsell_run_model` 和 `modelsell_get_task` 在下载文件或返回内嵌媒体时默认精简结果。`download_dir` 指定下载目录，`output_file` 可用于 `modelsell_run_model` 的原始输出。设置 `compact: false` 可保留完整 JSON 响应，普通文本默认完整返回。
 
 ## 团队别名与 Agent
 
@@ -263,16 +425,36 @@ Skill 默认写入当前项目的 `.agents/skills/modelsell/SKILL.md` 和
 已编辑的 Skill 默认不覆盖；相同内容重复安装是幂等的。
 项目配置不能提供密钥或改变 API 地址，避免把 Key 发往项目指定的外部主机。
 
-## 配额与价格
+## 请求 ID、近期用量和配额
 
-`modelsell usage --json` 查询当前 API Key 的额度，单位为服务器 quota，
-不是账户现金余额。`modelsell price <模型ID> --json` 返回公开价格元信息，
-不会自行执行计费表达式，也不会把公开价格当作当前用户所属分组的精确报价。
-实际结算以平台记录为准。
+网关返回 `X-Oneapi-Request-Id` 时，CLI 会在模型调用的 JSON 结果或错误中附带请求 ID。异步任务请区分以下字段。
+
+| 字段 | 用途 |
+| --- | --- |
+| `request_id` | 提交请求的网关 ID，可用于查询近期记录 |
+| `query_request_id` | 后续任务状态查询的网关 ID |
+| `task_id` | 用于 `show` 和 `wait` 的任务 ID |
+
+服务端原始响应中的 `response.request_id` 可能另有含义。`--stream --json` 的 SSE 输出收到网关 ID 时会先发一行 `{"type":"modelsell.request","request_id":"…"}`，再输出模型事件。
+
+```sh
+modelsell logs --request-id REQUEST_ID --json
+modelsell logs --model MODEL_ID --type error --limit 20 --json
+modelsell usage --recent --by-model --json
+modelsell quota --json
+modelsell usage --json
+modelsell price MODEL_ID --json
+```
+
+`logs` 和 `usage --recent` 只读取当前 Key 的 `/api/log/token` 近期记录。CLI 在服务端返回的这一批数据中按请求 ID、模型和类型（`consume`、`refund`、`error`、`other`）筛选，再应用 `--limit`（1 到 1000）。普通 `logs` 默认 20 条，按请求 ID 查询或汇总默认 1000 条。
+
+`window` 描述网关返回的数据范围，`matched` 是筛选后的条数，`limited` 表示结果被客户端截断。`totals` 和 `by_model` 只汇总截取后的记录，按服务器 quota 统计消费、退款和净额，缺失的用量可能显示为 `null`。退款可能对应更早的消费。记录可能延迟或超出窗口，**查不到请求不能证明没有扣费**。完整账单和结算以平台记录为准。
+
+`quota` 输出当前 Key 的额度摘要，未加筛选参数的 `usage` 返回原始额度信息。两者的单位都是服务器 quota，账户现金余额请在控制台查看。`price` 返回公开价格元信息，不会自行执行计费表达式。分组估算见 `estimate`。
 
 ## 验证边界
 
 本地测试覆盖协议请求、显式零值、权限目录、SSE、WebSocket、文件上传和下载、
-任务轮询/恢复、失败/超时、凭据保存与原有 Agent 配置。
-用 `node scripts/check-catalog.mjs pricing.json` 离线检查 `/api/pricing` 快照里每个模型的默认入口和全部声明协议。实时模型使用 `realtime`，其余使用 `run` 或原生请求。此检查只验证请求构造和路径。供应商实际参数支持、Key 分组权限和
+任务轮询与恢复、失败和超时、账号隔离、决策响应、近期用量、MCP 只读限制、配置预览与撤销。
+用 `node scripts/check-catalog.mjs pricing.json` 离线检查 `/api/pricing` 快照里每个模型的默认入口和全部声明协议。实时模型使用 `realtime`，决策模型可用 `decide`，其余使用 `run` 或原生请求。此检查只验证请求构造和路径。供应商实际参数支持、Key 分组权限和
 生成结果质量仍需使用目标账户做真实调用验证。

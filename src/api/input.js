@@ -1,9 +1,10 @@
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 
-const booleans = new Set(['json', 'help', 'stream', 'no-wait', 'dry-run', 'all', 'key-stdin', 'multipart', 'force', 'compact', 'install', 'read-only']);
-const values = new Set(['base-url', 'endpoint', 'input-file', 'input', 'prompt', 'output', 'download', 'timeout', 'poll-interval', 'type', 'method', 'path', 'fetch-path', 'header', 'file', 'target', 'limit', 'default-model', 'priority', 'modality', 'budget-usd', 'input-tokens', 'output-tokens', 'quantity']);
-const repeat = new Set(['input', 'header', 'file']);
+const booleans = new Set(['json', 'help', 'stream', 'no-wait', 'dry-run', 'all', 'key-stdin', 'multipart', 'force', 'compact', 'install', 'read-only', 'recent', 'by-model', 'legacy', 'offline', 'installed', 'check']);
+const values = new Set(['base-url', 'endpoint', 'input-file', 'input', 'prompt', 'output', 'download', 'timeout', 'poll-interval', 'type', 'method', 'path', 'fetch-path', 'header', 'file', 'target', 'limit', 'default-model', 'priority', 'modality', 'budget-usd', 'request-id', 'model', 'profile', 'input-tokens', 'output-tokens', 'quantity']);
+const repeat = new Set(['input', 'header', 'file', 'ref-image', 'ref-video', 'ref-audio', 'question']);
+for (const key of repeat) values.add(key);
 const short = { h: 'help', p: 'prompt', i: 'input', o: 'output', H: 'header' };
 export function parseArgs(args) {
   const flags = {}, dynamic = {}, positional = [];
@@ -13,7 +14,7 @@ export function parseArgs(args) {
     if (!arg.startsWith('-')) { positional.push(arg); continue; }
     const match = arg.match(/^--?([^=]+)(?:=(.*))?$/s);
     if (!match) throw new Error(`Invalid option: ${arg}`);
-    const key = short[match[1]] || match[1];
+    const key = Object.hasOwn(short, match[1]) ? short[match[1]] : match[1];
     let value = match[2];
     if (booleans.has(key)) {
       if (value !== undefined) throw new Error(`--${key} does not accept a value`);
@@ -72,10 +73,15 @@ export async function buildInput(flags, dynamic, defaults, stdin, cwd, parameter
   return body;
 }
 
-const mimes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.pdf': 'application/pdf' };
+export const mimes = {
+  '.json': 'application/json', '.gif': 'image/gif', '.svg': 'image/svg+xml', '.ogg': 'audio/ogg', '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.mov': 'video/quicktime', '.webm': 'video/webm',
+  '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.mp4': 'video/mp4', '.pdf': 'application/pdf' };
 export async function localFile(filename, cwd) {
   const file = path.resolve(cwd, filename);
-  if ((await stat(file)).size > 100 * 1024 * 1024) throw new Error('Local files must be at most 100 MiB. Use a hosted URL for larger media.');
+  const info = await stat(file);
+  if (!info.isFile()) throw new Error('Expected a regular local file.');
+  if (info.size > 100 * 1024 * 1024) throw new Error('Local files must be at most 100 MiB. Use a hosted URL for larger media.');
   return { bytes: await readFile(file), name: path.basename(file), mime: mimes[path.extname(file).toLowerCase()] || 'application/octet-stream' };
 }
 

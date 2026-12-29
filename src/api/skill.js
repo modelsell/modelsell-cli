@@ -1,6 +1,6 @@
 export const agentSkill = `---
 name: modelsell
-description: Discover and invoke Modelsell models from the terminal, including text, images, video, audio, embeddings, reranking, and 3D. Use when the user asks to run Modelsell models or retrieve their generated results.
+description: Discover and invoke Modelsell models from the terminal, including text, images, video, audio, embeddings, reranking, 3D, and structured decisions. Use when the user asks to run Modelsell models or retrieve their generated results.
 ---
 
 # Modelsell model invocation
@@ -8,6 +8,8 @@ description: Discover and invoke Modelsell models from the terminal, including t
 Use the existing ModelSell MCP tools or the installed modelsell CLI. Do not change the main provider unless explicitly requested. Keep credentials private. Never read a credential file, ask for a key in chat, print a key, or put one in a project.
 
 Check modelsell_status or modelsell status --json. A successful exit only means the settings could be read. Check authenticated and the approved origin. If necessary ask the user to sign in with modelsell login in their private terminal. Network access depends on the client. Respect user and workspace permissions.
+
+Check the effective profile before submitting or resuming. Use --profile NAME for a specific saved login. Keep the same profile and origin for every step. Do not switch a shared login or change a registration to get around an access restriction.
 
 Discover models with modelsell_list_models or modelsell models <query> --compact --json. Filter by --type image|video|audio|3d|text|vector. Require scope=api-key and a suitable ID. A public list only describes the catalog. If available, use modelsell_recommend_model or modelsell recommend <task> --json, inspect the candidate with modelsell_describe_model, and check modelsell_estimate_cost and modelsell_get_balance. Public base estimates can be unknown. The key quota is in server units. Honor any budget and obtain confirmation for uncertain costs.
 
@@ -17,9 +19,15 @@ Inspect modelsell schema <model> --json or modelsell run <model> --help. When th
 
 Run modelsell run <model> -p 'prompt' --json. --endpoint selects a specific protocol, such as anthropic, gemini, image-generation, openai-video, speech, or embeddings. For complex inputs use --input-file. tools, messages and explicit 0/false are preserved. --dry-run previews the request without sending it.
 
+For decision tasks, use modelsell recommend decision --json followed by modelsell decide MODEL --input TEXT --question TEXT --dry-run --json or modelsell_decide with dry_run=true. Repeat --question for multiple named predicates, choices or scores. Preserve returned probabilities and refusals.
+
+For multi-reference media, supply approved paths or hosted references via --ref-image, --ref-video and --ref-audio, or the corresponding MCP arrays ref_image, ref_video and ref_audio. Seedance reference videos require a hosted URL or an accepted asset ID. Use --download ./output --compact --json for local files. MCP summarizes saved media. Use artifacts or raw_file to locate results without adding Base64 to the conversation.
+
 For uploads, --file field=./file sends multipart data. In CLI JSON input, explicit @file becomes a data URI, which requires provider support. Asset upload requires a provider-specific --input-file or --file payload. consult that model's API docs. Do not invent a universal upload URL or schema.
 
 Async jobs are automatically polled. --no-wait returns a task ID. resume with modelsell_get_task or modelsell wait <id> --json, or inspect modelsell show <id> --json. A timeout or network interruption does not mean generation was rejected: never automatically repeat a submit. Task completion does not prove media delivery. use --download ./output and inspect the saved media when the user needs files.
+
+Retain the gateway request_id, the task_id and any query_request_id separately. For usage questions use modelsell_logs, modelsell logs --request-id ID --json or modelsell usage --recent --by-model --json. Only matching recent entries for this key are included. Charges and refunds are in server quota units. A missing record cannot establish that a request was free.
 
 Use modelsell request /native/path --method POST --input-file request.json --json for native features. It sends only to the configured API origin. modelsell endpoints --json lists known protocol adapters. modelsell realtime <model> bridges native WebSocket events as JSONL on stdin/stdout. audio must be encoded in native events.
 

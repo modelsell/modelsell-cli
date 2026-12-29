@@ -1,9 +1,8 @@
-import { randomUUID } from 'node:crypto';
-import { access, lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { ChangeSet, parseConfig, replaceBlock, setEnvironment, CRUSH_BEGIN, CRUSH_END } from './api/changes.js';
 import path from 'node:path';
 import TOML from '@iarna/toml';
-import { recommendModels, routeOf } from './agent-models.js';
-import { configDir, DEFAULT_BASE_URL, saveJSON } from './api/config.js';
+import { modelsForTarget, recommendModels, routeOf } from './agent-models.js';
+import { configDir, DEFAULT_BASE_URL } from './api/config.js';
 
 export { DEFAULT_BASE_URL };
 export const DEFAULT_TARGETS = ['codex', 'claude', 'gemini', 'openclaw', 'opencode', 'qwen', 'crush', 'droid', 'kimi', 'workbuddy', 'codebuddy'];
@@ -11,7 +10,8 @@ export const DEFAULT_TARGETS = ['codex', 'claude', 'gemini', 'openclaw', 'openco
 export function getDefaultModel(target, recommendations = recommendModels()) {
   const specific = { codex: recommendations.codex, claude: recommendations.claude, gemini: recommendations.gemini, qwen: recommendations.qwen, kimi: recommendations.kimi };
   if (Object.hasOwn(specific, target)) return specific[target];
-  return recommendations.source === 'catalog' ? recommendations.chat : recommendations.codex;
+  if (recommendations.source !== 'catalog') return recommendations.codex;
+  return ['openclaw', 'droid'].includes(target) ? recommendations.routed : recommendations.chat;
 }
 
 export async function applyConfiguration(options) {
@@ -25,10 +25,11 @@ export async function applyConfiguration(options) {
 
   for (const target of normalized.targets) {
     if (!writers[target]) throw new Error(`Unsupported target: ${target}`);
-    results.push(await writers[target](normalized));
+    results.push(await writers[target]({ ...normalized, recommendations: modelsForTarget(target, normalized.recommendations) }));
   }
 
-  return results;
+  const summary = await normalized.changes.finish(options.dryRun);
+  return { targets: results, ...summary };
 }
 
 function normalizeOptions(options) {
@@ -42,6 +43,7 @@ function normalizeOptions(options) {
   }
 
   const targets = options.targets?.length ? options.targets : DEFAULT_TARGETS;
+  const root = options.rootDir ?? configDir({ ...(options.env ?? {}), HOME: homeDir });
   return {
     homeDir,
     targets,
@@ -51,7 +53,9 @@ function normalizeOptions(options) {
     models: options.models ?? {},
     recommendations: options.recommendations ?? recommendModels(),
     authCommand: options.authCommand ?? defaultAuthCommand(),
-    configDir: options.configDir ?? configDir({ ...(options.env ?? {}), HOME: homeDir, USERPROFILE: homeDir }),
+    configDir: options.configDir ?? root,
+    profile: options.profile,
+    changes: new ChangeSet(root),
     env: options.env,
     xdgConfigHome: options.env?.XDG_CONFIG_HOME || path.join(homeDir, '.config')
   };
@@ -72,10 +76,8 @@ function defaultAuthCommand() {
 async function configureCodex(options) {
   const filePath = path.join(options.env?.CODEX_HOME || path.join(options.homeDir, '.codex'), 'config.toml');
   const credentialsPath = path.join(options.configDir, 'credentials.json');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
 
-  const current = await readToml(filePath);
+  const current = await readSettings(options, filePath);
   const model = pickModel(options, 'codex');
   const provider = {
     name: 'ModelSell',
@@ -83,7 +85,7 @@ async function configureCodex(options) {
     wire_api: 'responses',
     auth: {
       command: options.authCommand.command,
-      args: [...options.authCommand.args, 'auth', 'token', '--base-url', options.baseUrl],
+      args: [...authArgs(options)],
       timeout_ms: 10000,
       refresh_interval_ms: 0
     }
@@ -96,18 +98,16 @@ async function configureCodex(options) {
     modelsell: provider
   };
 
-  await writePrivate(filePath, TOML.stringify(current));
-  await saveJSON(credentialsPath, { baseUrl: options.baseUrl, apiKey: options.apiKey });
+  await options.changes.stage(filePath, TOML.stringify(current));
+  await stageCredentials(options);
 
   return { target: 'codex', files: [filePath, credentialsPath] };
 }
 
 async function configureClaude(options) {
   const filePath = path.join(options.env?.CLAUDE_CONFIG_DIR || path.join(options.homeDir, '.claude'), 'settings.json');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
 
-  const settings = await readJson(filePath);
+  const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'claude');
   const families = options.recommendations.claudeFamilies;
   const env = { ...(isPlainObject(settings.env) ? settings.env : {}) };
@@ -126,19 +126,16 @@ async function configureClaude(options) {
     CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: '1'
   };
 
-  await writeJson(filePath, settings);
+  await writeJson(options, filePath, settings);
   return { target: 'claude', files: [filePath] };
 }
 
 async function configureGemini(options) {
   const settingsPath = path.join(options.homeDir, '.gemini', 'settings.json');
   const envPath = path.join(options.homeDir, '.gemini', '.env');
-  await mkdir(path.dirname(settingsPath), { recursive: true });
-  await backupIfExists(settingsPath);
-  await backupIfExists(envPath);
 
   const model = pickModel(options, 'gemini');
-  const settings = await readJson(settingsPath);
+  const settings = await readSettings(options, settingsPath);
   settings.security = mergePlain(settings.security, {
     auth: mergePlain(settings.security?.auth, {
       selectedType: 'gemini-api-key',
@@ -147,8 +144,8 @@ async function configureGemini(options) {
   });
   settings.model = mergePlain(settings.model, { name: model });
 
-  await writeJson(settingsPath, settings);
-  await writeEnvironmentFile(envPath, {
+  await writeJson(options, settingsPath, settings);
+  await writeEnvironmentFile(options, envPath, {
     GEMINI_API_KEY: options.apiKey,
     GEMINI_MODEL: model,
     GOOGLE_GEMINI_BASE_URL: options.baseUrl
@@ -157,8 +154,7 @@ async function configureGemini(options) {
   return { target: 'gemini', files: [settingsPath, envPath] };
 }
 
-// Only GPT models with Responses support and Claude models with Messages support use those
-// adapters; every other model is served through Chat Completions.
+// ModelSell routes each authorized model through a compatible adapter.
 function openClawProviders(recommendations) {
   const entry = m => ({
     id: m.id,
@@ -183,11 +179,8 @@ function providerRef(providers, id) {
 async function configureOpenClaw(options) {
   const filePath = path.join(options.homeDir, '.openclaw', 'openclaw.json');
   const envPath = path.join(options.homeDir, '.openclaw', '.env');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
-  await backupIfExists(envPath);
 
-  const config = await readJson(filePath);
+  const config = await readSettings(options, filePath);
   const providers = openClawProviders(options.recommendations);
   const primaryId = options.models.openclaw || options.model || getDefaultModel('openclaw', options.recommendations);
   const primary = providerRef(providers, primaryId) || `modelsell/${primaryId}`;
@@ -207,8 +200,8 @@ async function configureOpenClaw(options) {
     providers: mergePlain(config.models?.providers, providers)
   });
 
-  await writeJson(filePath, config);
-  await writeEnvironmentFile(envPath, {
+  await writeJson(options, filePath, config);
+  await writeEnvironmentFile(options, envPath, {
     MODELSELL_OPENAI_BASE_URL: ensureV1Url(options.baseUrl),
     MODELSELL_ANTHROPIC_BASE_URL: options.baseUrl,
     MODELSELL_API_KEY: options.apiKey
@@ -230,11 +223,9 @@ async function configureOpenCode(options) {
   const dir = path.join(options.homeDir, '.config', 'opencode');
   const jsonc = path.join(dir, 'opencode.jsonc');
   let filePath = path.join(dir, 'opencode.json');
-  try { await access(filePath); } catch { try { await access(jsonc); filePath = jsonc; } catch { /* create opencode.json */ } }
-  await mkdir(dir, { recursive: true });
-  await backupIfExists(filePath);
+  if (await options.changes.read(filePath) === undefined && await options.changes.read(jsonc) !== undefined) filePath = jsonc;
 
-  const config = await readJson(filePath, { jsonc: true });
+  const config = await readSettings(options, filePath);
   const model = options.models.opencode || options.model || getDefaultModel('opencode', options.recommendations);
   const models = Object.fromEntries(options.recommendations.textModels.map(m => [m.id, {
     name: m.name || m.id,
@@ -253,7 +244,7 @@ async function configureOpenCode(options) {
     }
   });
 
-  await writeJson(filePath, config);
+  await writeJson(options, filePath, config);
   return { target: 'opencode', files: [filePath] };
 }
 
@@ -265,14 +256,13 @@ function agentModels(options, model) {
 }
 
 const isModelSellUrl = (url, options) => typeof url === 'string' && stripTrailingSlash(url).replace(/\/v1$/, '') === options.baseUrl;
-const authCommandLine = options => [options.authCommand.command, ...options.authCommand.args, 'auth', 'token', '--base-url', options.baseUrl].map(shellQuote).join(' ');
+const authArgs = options => [...options.authCommand.args, 'auth', 'token', '--base-url', options.baseUrl, ...(options.profile ? ['--profile', options.profile] : [])];
+const authCommandLine = options => [options.authCommand.command, ...authArgs(options)].map(shellQuote).join(' ');
 
 async function configureQwen(options) {
   const filePath = path.join(options.homeDir, '.qwen', 'settings.json');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
 
-  const settings = await readJson(filePath);
+  const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'qwen');
   const providers = isPlainObject(settings.modelProviders) ? settings.modelProviders : {};
   // Replace only ModelSell routes; other providers in the shared buckets stay as they are.
@@ -300,17 +290,13 @@ async function configureQwen(options) {
   });
   settings.model = mergePlain(settings.model, { name: model });
 
-  await writeJson(filePath, settings);
+  await writeJson(options, filePath, settings);
   return { target: 'qwen', files: [filePath] };
 }
 
-const CRUSH_BEGIN = '# >>> modelsell (managed by modelsell configure; edits inside are replaced) >>>';
-const CRUSH_END = '# <<< modelsell <<<';
 
 async function configureCrush(options) {
   const filePath = path.join(options.xdgConfigHome, 'crush', 'crushrc');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
 
   const model = pickModel(options, 'crush');
   const models = agentModels(options, model);
@@ -322,8 +308,7 @@ async function configureCrush(options) {
     ...(m.maxTokens ? ['--default-max-tokens', String(Math.min(m.maxTokens, 64000))] : []),
     ...(m.input?.includes('image') ? ['--supports-images', 'true'] : [])
   ].map(shellQuote).join(' ');
-  // Every ModelSell text model speaks Chat Completions; the key is read through the
-  // modelsell credential helper so it never lands in crushrc.
+  // Only offer Chat Completions models. The helper keeps credentials out of crushrc.
   const block = [
     CRUSH_BEGIN,
     `provider add modelsell --name ModelSell --type openai-compat --base-url ${shellQuote(ensureV1Url(options.baseUrl))} --api-key "$(${authCommandLine(options)})"`,
@@ -333,23 +318,16 @@ async function configureCrush(options) {
     CRUSH_END
   ].join('\n');
 
-  let current = '';
-  try { current = await readFile(filePath, 'utf8'); } catch (error) { if (error.code !== 'ENOENT') throw error; }
-  const start = current.indexOf(CRUSH_BEGIN), end = current.indexOf(CRUSH_END);
-  const next = start >= 0 && end > start
-    ? current.slice(0, start) + block + current.slice(end + CRUSH_END.length)
-    : `${current}${current && !current.endsWith('\n') ? '\n' : ''}${current ? '\n' : ''}${block}\n`;
-  await writePrivate(filePath, next);
-  await saveJSON(path.join(options.configDir, 'credentials.json'), { baseUrl: options.baseUrl, apiKey: options.apiKey });
+  const current = await options.changes.read(filePath) ?? '';
+  await options.changes.stage(filePath, replaceBlock(current, block));
+  await stageCredentials(options);
   return { target: 'crush', files: [filePath, path.join(options.configDir, 'credentials.json')] };
 }
 
 async function configureDroid(options) {
   const filePath = path.join(options.homeDir, '.factory', 'settings.json');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
 
-  const settings = await readJson(filePath);
+  const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'droid');
   const helper = authCommandLine(options);
   const entry = m => {
@@ -371,17 +349,15 @@ async function configureDroid(options) {
   const models = agentModels(options, model).sort((a, b) => (b.id === model) - (a.id === model));
   settings.customModels = [...others, ...models.map(entry)];
 
-  await writeJson(filePath, settings);
-  await saveJSON(path.join(options.configDir, 'credentials.json'), { baseUrl: options.baseUrl, apiKey: options.apiKey });
+  await writeJson(options, filePath, settings);
+  await stageCredentials(options);
   return { target: 'droid', files: [filePath, path.join(options.configDir, 'credentials.json')] };
 }
 
 async function configureKimi(options) {
   const filePath = path.join(options.homeDir, '.kimi', 'config.toml');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
 
-  const config = await readToml(filePath);
+  const config = await readSettings(options, filePath);
   const model = pickModel(options, 'kimi');
   const providers = {
     chat: ['modelsell', 'openai_legacy', ensureV1Url(options.baseUrl)],
@@ -403,7 +379,7 @@ async function configureKimi(options) {
   config.models = models;
   config.default_model = `modelsell/${model}`;
 
-  await writePrivate(filePath, TOML.stringify(config));
+  await options.changes.stage(filePath, TOML.stringify(config), true);
   return { target: 'kimi', files: [filePath] };
 }
 
@@ -413,12 +389,10 @@ async function configureKimi(options) {
 async function configureBuddy(options, target) {
   const envDir = target === 'workbuddy' ? options.env?.WORKBUDDY_CONFIG_DIR : options.env?.CODEBUDDY_CONFIG_DIR;
   const filePath = path.join(envDir?.trim() || path.join(options.homeDir, `.${target}`), 'models.json');
-  await mkdir(path.dirname(filePath), { recursive: true });
-  await backupIfExists(filePath);
 
-  let current;
-  try { current = JSON.parse(stripUtf8Bom(await readFile(filePath, 'utf8')) || 'null'); }
-  catch (error) { if (error.code !== 'ENOENT') throw new Error(`Failed to read JSON config ${filePath}. Check the file format and permissions.`); }
+  const current = parseConfig(filePath, await options.changes.read(filePath));
+  if (current !== undefined && !Array.isArray(current) && (!isPlainObject(current) ||
+      ('models' in current && !Array.isArray(current.models)))) throw new Error('Invalid models configuration in ' + filePath);
   const asArray = Array.isArray(current) || (current == null && target === 'workbuddy');
   const existing = Array.isArray(current) ? current : Array.isArray(current?.models) ? current.models : [];
 
@@ -434,7 +408,7 @@ async function configureBuddy(options, target) {
     vendor: 'Custom',
     url,
     apiKey: options.apiKey,
-    supportsToolCall: true,
+    supportsToolCall: m.capabilities ? m.capabilities.some(c => ['tools', 'function_calling'].includes(c)) : !m.protocolScope,
     supportsImages: Boolean(m.input?.includes('image')),
     useCustomProtocol: false,
     ...(m.contextWindow ? { maxInputTokens: m.contextWindow } : {}),
@@ -447,7 +421,7 @@ async function configureBuddy(options, target) {
     ...(Array.isArray(current?.availableModels) ? { availableModels: [...new Set([...entries.map(m => m.id), ...current.availableModels])] } : {})
   };
 
-  await writeJson(filePath, next);
+  await writeJson(options, filePath, next);
   return { target, files: [filePath] };
 }
 
@@ -455,84 +429,35 @@ function pickModel(options, target) {
   return options.models[target] || options.model || getDefaultModel(target, options.recommendations);
 }
 
-async function readToml(filePath) {
-  try {
-    const text = stripUtf8Bom(await readFile(filePath, 'utf8'));
-    return text.trim() ? TOML.parse(text) : {};
-  } catch (error) {
-    if (error.code === 'ENOENT') return {};
-    throw new Error(`Failed to read TOML config ${filePath}. Check the file format and permissions.`);
+async function readSettings(options, file) {
+  const value = parseConfig(file, await options.changes.read(file));
+  if (value !== undefined && !isPlainObject(value)) throw new Error('Expected an object in ' + file);
+  return value ?? {};
+}
+
+async function writeJson(options, file, value) {
+  const content = JSON.stringify(value, null, 2) + '\n';
+  await options.changes.stage(file, content, content.includes(JSON.stringify(options.apiKey)));
+}
+
+async function stageCredentials(options) {
+  const file = path.join(options.configDir, 'credentials.json');
+  const saved = await readSettings(options, file);
+  if (saved.apiKey && saved.baseUrl !== options.baseUrl) {
+    throw new Error('This profile is already bound to another API origin. Choose a separate profile.');
   }
+  if (saved.baseUrl === options.baseUrl && saved.apiKey === options.apiKey) return;
+  await writeJson(options, file, { ...saved, baseUrl: options.baseUrl, apiKey: options.apiKey });
 }
 
-async function readJson(filePath, { jsonc = false } = {}) {
-  try {
-    const text = stripUtf8Bom(await readFile(filePath, 'utf8'));
-    return text.trim() ? JSON.parse(jsonc ? stripJsonComments(text) : text) : {};
-  } catch (error) {
-    if (error.code === 'ENOENT') return {};
-    throw new Error(`Failed to read JSON config ${filePath}. Check the file format and permissions.`);
-  }
-}
-
-async function writeJson(filePath, value) {
-  await writePrivate(filePath, `${JSON.stringify(value, null, 2)}\n`);
-}
-
-async function writeEnvironmentFile(filePath, values) {
-  await mkdir(path.dirname(filePath), { recursive: true });
-  const existing = await readEnv(filePath);
-  const merged = { ...existing, ...values };
-  const lines = Object.entries(merged).map(([key, value]) => `${key}=${shellEscapeEnv(value)}`);
-  await writePrivate(filePath, `${lines.join('\n')}\n`);
-}
-
-async function readEnv(filePath) {
-  try {
-    const text = stripUtf8Bom(await readFile(filePath, 'utf8'));
-    const values = {};
-    for (const line of text.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed || trimmed.startsWith('#') || !trimmed.includes('=')) continue;
-      const index = trimmed.indexOf('=');
-      values[trimmed.slice(0, index)] = unquoteEnv(trimmed.slice(index + 1));
-    }
-    return values;
-  } catch (error) {
-    if (error.code === 'ENOENT') return {};
-    throw error;
-  }
-}
-
-async function writePrivate(filePath, content) {
-  const tmp = filePath + '.' + randomUUID() + '.tmp';
-  await writeFile(tmp, content, { flag: 'wx', mode: 0o600 });
-  try { await rename(tmp, filePath); }
-  finally { await unlink(tmp).catch(() => {}); }
-}
-
-async function backupIfExists(filePath) {
-  try {
-    if (!(await lstat(filePath)).isFile()) throw new Error('Refusing to replace a non-regular configuration file.');
-  } catch (error) {
-    if (error.code === 'ENOENT') return;
-    throw error;
-  }
-
-  const backupPath = `${filePath}.bak.${timestamp()}-${randomUUID()}`;
-  await writeFile(backupPath, await readFile(filePath), { flag: 'wx', mode: 0o600 });
-}
-
-function timestamp() {
-  return new Date().toISOString().replace(/[-:]/g, '').replace(/\..+/, '').replace('T', '-');
+async function writeEnvironmentFile(options, file, values) {
+  const original = await options.changes.read(file) ?? '';
+  const replacements = Object.fromEntries(Object.entries(values).map(([key, value]) => [key, key + '=' + shellEscapeEnv(value)]));
+  await options.changes.stage(file, setEnvironment(original, replacements), true);
 }
 
 function stripTrailingSlash(value) {
   return value.replace(/\/+$/, '');
-}
-
-function stripUtf8Bom(value) {
-  return value.charCodeAt(0) === 0xFEFF ? value.slice(1) : value;
 }
 
 function ensureV1Url(value) {
@@ -548,10 +473,6 @@ function mergePlain(left, right) {
   return { ...(isPlainObject(left) ? left : {}), ...right };
 }
 
-function cloneJson(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-
 function resolveHomeDir(env) {
   if (env.HOME) return env.HOME;
   if (env.USERPROFILE) return env.USERPROFILE;
@@ -562,34 +483,6 @@ function resolveHomeDir(env) {
 function shellEscapeEnv(value) {
   if (/^[A-Za-z0-9_./:@%+=,-]+$/.test(value)) return value;
   return JSON.stringify(value);
-}
-
-function unquoteEnv(value) {
-  if (
-    (value.startsWith('"') && value.endsWith('"')) ||
-    (value.startsWith("'") && value.endsWith("'"))
-  ) {
-    return value.slice(1, -1);
-  }
-  return value;
-}
-
-// Drops // and /* */ comments and trailing commas outside strings (JSONC).
-function stripJsonComments(text) {
-  let out = '', inString = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inString) {
-      out += c;
-      if (c === '\\') out += text[++i] ?? '';
-      else if (c === '"') inString = false;
-    } else if (c === '"') { inString = true; out += c; }
-    else if (c === '/' && text[i + 1] === '/') { while (i < text.length && text[i] !== '\n') i++; out += '\n'; }
-    else if (c === '/' && text[i + 1] === '*') { i = text.indexOf('*/', i + 2); if (i < 0) break; i++; }
-    else if (c === ',' && /^\s*[}\]]/.test(text.slice(i + 1).replace(/^(\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/, m => m.replace(/\S/g, ' ')))) continue;
-    else out += c;
-  }
-  return out;
 }
 
 function shellQuote(value) {

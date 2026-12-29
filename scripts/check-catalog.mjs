@@ -30,6 +30,8 @@ function check(model, selected) {
   if (protocol.type.endsWith('-reference-to-video')) body.image_urls = ['https://example.org/input.jpg'];
   if (protocol.type.startsWith('elevenlabs-music')) body.prompt = 'music';
   if (protocol.type === 'minimax-h3-native') body.content = [{ type: 'text', text: 'test' }];
+  if (id === 'suno_upload') body.file = 'https://example.org/test.mp3';
+  if (['suno_timing', 'suno_midi'].includes(id)) body.task_id = 'task';
   const { route } = prepareRequest(protocol, id, body, false);
   if (/[{}]/.test(route)) throw new Error('Unresolved URL placeholder');
   apiURL('https://example.org', route);

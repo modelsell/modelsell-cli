@@ -1,9 +1,9 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
-import { lstat, mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
+import { lstat, mkdir, open, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import TOML from '@iarna/toml';
+import { configDir, profileName } from './config.js';
+import { ChangeSet, parseConfig, readConfig, recordRegistration } from './changes.js';
 
 const clients = {
   "claude-code": {
@@ -575,10 +575,13 @@ const clients = {
 const execute = promisify(execFile);
 const automatic = new Set(['claude-code', 'codex-cli', 'workbuddy']);
 const conflict = () => new Error('A different ModelSell registration exists. Review it in the client. Nothing was overwritten.');
-const matches = (server, args) => server?.command === 'modelsell' && JSON.stringify(server.args) === JSON.stringify(args);
 
 export const AGENT_HELP = `modelsell agent [client] [--json] [--install] [--read-only]
-  List clients or print a client-specific plan. No credentials are read for a plan.
+  List clients or print a client-specific plan. No credentials are read for a static plan.
+  detect      Inspect known local clients and MCP registrations.
+  --installed With --install, add read-only MCP to detected, supported clients only.
+  --dry-run   With --install, inspect the actual registration without writing.
+  --profile   Bind an automatic registration to a specific CLI account.
   --install   Explicitly register local MCP in Codex CLI, Claude Code or WorkBuddy.
               Does not switch the main model. Requires modelsell on PATH.
   --read-only Register a server that exposes discovery and preview only.
@@ -639,97 +642,117 @@ function clientPlan(slug, readOnly) {
   return plan;
 }
 
-async function existing(file, parse = JSON.parse) {
-  try {
-    const stat = await lstat(file);
-    if (!stat.isFile() || stat.size > 8 * 1024 * 1024) throw new Error('Not a normal configuration file.');
-    const raw = await readFile(file, 'utf8');
-    return { raw, data: parse(raw.replace(/^\uFEFF/, '')) };
-  } catch (error) {
-    if (error.code === 'ENOENT') return { data: {} };
-    throw new Error('Cannot safely read the existing configuration. Review it in your client.');
+const isMap = value => value && typeof value === 'object' && !Array.isArray(value);
+function validRegistration(server) {
+  if (server?.command !== 'modelsell' || !Array.isArray(server.args) || server.args[0] !== 'mcp' ||
+      server.disabled || server.enabled === false || (server.env && Object.keys(server.env).length)) return null;
+  const args = server.args.slice(1);
+  const read_only = args[0] === '--read-only';
+  if (read_only) args.shift();
+  if (!args.length) return { read_only };
+  if (args.length === 2 && args[0] === '--profile') {
+    try { return { read_only, profile: profileName(args[1]) }; } catch { /* foreign profile */ }
   }
+  return null;
 }
 
-async function privateFile(file, content) {
-  const handle = await open(file, 'wx', 0o600);
-  try { await handle.writeFile(content); }
-  finally { await handle.close(); }
-}
-
-// Only WorkBuddy needs a direct file edit. Keep both the previous bytes and
-// unrelated servers, never write credentials and never replace a conflicting name.
-async function workBuddy(dir, args) {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  if (!(await lstat(dir)).isDirectory()) throw new Error('Use a regular WorkBuddy configuration directory.');
-  const file = path.join(dir, 'mcp.json');
-  const lock = file + '.modelsell.lock';
-  const guard = await open(lock, 'wx', 0o600);
-  try {
-    const { data, raw } = await existing(file);
-    const object = x => x !== null && typeof x === 'object' && !Array.isArray(x);
-    if (!object(data) || ('mcpServers' in data && !object(data.mcpServers))) throw new Error('Expected a JSON object with an mcpServers map.');
-    const servers = data.mcpServers ||= {};
-    if (Object.hasOwn(servers, 'modelsell')) {
-      if (!matches(servers.modelsell, args)) throw conflict();
-      return { changed: false, file };
-    }
-    servers.modelsell = { command: 'modelsell', args };
-    const suffix = randomUUID();
-    const backup = raw === undefined ? undefined : file + '.bak.' + suffix;
-    const tmp = file + '.' + suffix + '.tmp';
-    if (backup) await privateFile(backup, raw);
-    try {
-      await privateFile(tmp, JSON.stringify(data, null, 2) + '\n');
-      if ((await existing(file)).raw !== raw) throw new Error('Configuration changed while editing. Review it and retry.');
-      await rename(tmp, file);
-    } finally { await unlink(tmp).catch(() => {}); }
-    return { changed: true, file, backup };
-  } finally {
-    await guard.close();
-    await unlink(lock);
-  }
-}
-
-async function install(slug, args, env, cwd, run) {
+async function registration(slug, env, cwd) {
   const home = env.HOME || env.USERPROFILE;
   if (!home || !path.isAbsolute(home)) throw new Error('An absolute user home is required.');
-  if (slug === 'workbuddy') {
+  const sources = [];
+  if (slug === 'codex-cli') {
+    sources.push([path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml'), 'user', ['mcp_servers']]);
+  } else if (slug === 'workbuddy') {
     const dir = env.WORKBUDDY_CONFIG_DIR || path.join(home, '.workbuddy');
-    if (!path.isAbsolute(dir)) throw new Error('WORKBUDDY_CONFIG_DIR must be absolute.');
-    return workBuddy(dir, args);
+    const info = await lstat(dir).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (info && !info.isDirectory()) throw new Error('Use a regular WorkBuddy configuration directory.');
+    sources.push([path.join(dir, 'mcp.json'), 'user', ['mcpServers']]);
+  } else if (slug === 'claude-code') {
+    const config = path.join(env.CLAUDE_CONFIG_DIR || home, '.claude.json');
+    sources.push([config, 'local', ['projects', cwd, 'mcpServers']],
+      [path.join(cwd, '.mcp.json'), 'project', ['mcpServers']], [config, 'user', ['mcpServers']]);
+  } else return { info: { status: 'unsupported' } };
+
+  const snapshots = new Map();
+  let first;
+  for (const [file, scope, keys] of sources) {
+    if (!snapshots.has(file)) snapshots.set(file, await readConfig(file));
+    const raw = snapshots.get(file);
+    const data = raw === undefined ? {} : parseConfig(file, raw);
+    if (!isMap(data)) throw new Error('Expected a configuration object in ' + file);
+    let servers = data;
+    for (const key of keys) {
+      if (!Object.hasOwn(servers, key)) { servers = {}; break; }
+      servers = servers[key];
+      if (!isMap(servers)) throw new Error('Invalid MCP settings. Check ' + file);
+    }
+    const info = { file, scope, status: 'missing' };
+    const source = { info, raw, data, keys: [...keys, 'modelsell'] };
+    first ??= source;
+    if (Object.hasOwn(servers, 'modelsell')) {
+      const matched = validRegistration(servers.modelsell);
+      Object.assign(info, matched ? { status: 'registered', ...matched } : { status: 'conflict' });
+      return source;
+    }
   }
-  const codex = slug === 'codex-cli';
-  let server;
-  if (codex) {
-    const config = path.join(env.CODEX_HOME || path.join(home, '.codex'), 'config.toml');
-    if (!path.isAbsolute(config)) throw new Error('CODEX_HOME must be absolute.');
-    server = (await existing(config, TOML.parse)).data?.mcp_servers?.modelsell;
-  } else {
-    const config = env.CLAUDE_CONFIG_DIR ? path.join(env.CLAUDE_CONFIG_DIR, '.claude.json') : path.join(home, '.claude.json');
-    const { data } = await existing(config);
-    const project = (await existing(path.join(cwd, '.mcp.json'))).data;
-    server = data?.projects?.[cwd]?.mcpServers?.modelsell ?? project?.mcpServers?.modelsell ?? data?.mcpServers?.modelsell;
+  return first;
+}
+
+export async function inspectRegistration(slug, env, cwd) {
+  return (await registration(slugFor(slug), env, cwd)).info;
+}
+
+async function install(slug, args, env, cwd, run, dryRun, readOnly, profile) {
+  const { info, raw, data } = await registration(slug, env, cwd);
+  const { file } = info;
+  const blocked = info.status === 'conflict' ||
+    (info.status === 'registered' && (info.read_only !== readOnly || info.profile !== profile));
+  const preview = { ...info, writes_credentials: false, conflict: blocked, would_change: info.status === 'missing' };
+  if (dryRun) return { ...preview, dry_run: true, changed: false };
+  if (blocked) throw conflict();
+  if (info.status === 'registered') return { ...info, changed: false };
+
+  if (slug === 'workbuddy') {
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    const lock = file + '.modelsell.lock';
+    const guard = await open(lock, 'wx', 0o600);
+    try {
+      const changes = new ChangeSet(configDir(env));
+      if (await changes.read(file) !== raw) throw conflict();
+      data.mcpServers ??= {};
+      data.mcpServers.modelsell = { command: 'modelsell', args };
+      await changes.stage(file, JSON.stringify(data, null, 2) + '\n');
+      const result = await changes.finish();
+      return { file, scope: info.scope, changed: true, change_id: result.change_id, backup: result.files[0].backup };
+    } finally {
+      await guard.close();
+      await unlink(lock);
+    }
   }
-  if (server !== undefined) {
-    if (!matches(server, args)) throw conflict();
-    return { changed: false };
-  }
-  const binary = codex ? 'codex' : 'claude';
+
+  const binary = slug === 'codex-cli' ? 'codex' : 'claude';
   const environment = { ...env };
   delete environment.MODELSELL_API_KEY;
   try {
-    // Use each client's own writer. Never invoke a shell or echo its output.
     await run(binary, ['mcp', 'add', 'modelsell', '--', 'modelsell', ...args],
       { cwd, env: environment, shell: false, timeout: 20000, windowsHide: true });
   } catch {
     throw new Error('Client registration failed. Check the installed client, existing servers and the manual instructions in modelsell agent ' + slug + '.');
   }
-  return { changed: true };
+  // A native client may use a different file or change other settings. Never
+  // attempt to undo an entry whose location or ownership we cannot verify.
+  const manual = { changed: true, verified: false, manual_undo: binary + ' mcp remove modelsell' };
+  try {
+    const result = await registration(slug, env, cwd);
+    if (result.info.file !== file || result.info.status !== 'registered' || result.info.profile !== profile ||
+        result.info.read_only !== readOnly) return manual;
+    const receipt = await recordRegistration(configDir(env), file, raw, result.raw, result.keys);
+    return { changed: true, verified: true, file, scope: result.info.scope, ...receipt };
+  } catch { return manual; }
 }
 
 export async function agentSetup(arg, flags, env, cwd, run = execute) {
-  if (Object.keys(flags).some(k => !['target','install','read-only','json','dry-run'].includes(k))) throw new Error('Unexpected option. See modelsell agent --help.');
+  if (Object.keys(flags).some(k => !['target','install','read-only','json','dry-run','profile'].includes(k))) throw new Error('Unexpected option. See modelsell agent --help.');
   if (arg && flags.target) throw new Error('Choose one target.');
   const target = arg || flags.target;
   if (!target && !flags.install) return { clients: Object.keys(clients).map(slug => {
@@ -738,10 +761,22 @@ export async function agentSetup(arg, flags, env, cwd, run = execute) {
   }) };
   const slug = target && slugFor(target);
   if (!slug) throw new Error('Choose a supported client from modelsell agent --json.');
-  const plan = clientPlan(slug, flags['read-only']);
-  if (!flags.install || flags['dry-run']) return { ...plan, changed: false };
+  const readOnly = Boolean(flags['read-only']);
+  const plan = clientPlan(slug, readOnly);
+  const args = readOnly ? ['mcp', '--read-only'] : ['mcp'];
+  if (flags.profile !== undefined) {
+    if (!automatic.has(slug)) throw new Error('Profile binding is available for automatic local registrations only.');
+    plan.profile = profileName(flags.profile);
+    args.push('--profile', plan.profile);
+    if (slug === 'workbuddy') plan.registration.mcpServers.modelsell.args = args;
+    else plan.registration += ' --profile ' + plan.profile;
+    plan.check = plan.check.map(command => command + ' --profile ' + plan.profile);
+    plan.optional_provider_change += ' --profile ' + plan.profile;
+  }
+  if (!flags.install || (!automatic.has(slug) && flags['dry-run'])) return { ...plan, changed: false };
   if (!automatic.has(slug)) throw new Error('Use the manual steps in ' + plan.guide);
-  const args = flags['read-only'] ? ['mcp', '--read-only'] : ['mcp'];
-  const result = await install(slug, args, env, cwd, run);
-  return { ...plan, ...result, next: 'Restart the client, check the connection and verify access. Installation alone does not authorize model requests.' };
+  const result = await install(slug, args, env, cwd, run, flags['dry-run'], readOnly, plan.profile);
+  return { ...plan, ...result, ...(flags['dry-run'] ? {} : {
+    next: 'Restart the client, check the connection and verify access. Installation alone does not authorize model requests.'
+  }) };
 }

@@ -1,23 +1,26 @@
 import { resolveProtocol } from './protocols.js';
+import { decisionEndpoints } from './decisions.js';
 
 // Match capabilities in the key-scoped catalog. A suggestion is never executed.
 const tasks = {
+  decision: { endpoints: decisionEndpoints },
   text: { category: 'text', endpoints: ['openai', 'openai-response', 'anthropic', 'gemini'] },
   coding: { category: 'text', endpoints: ['openai-response', 'anthropic', 'openai', 'gemini'], features: ['tools', 'function_calling'] },
   image: { category: 'image', endpoints: ['image-generation', 'gemini-image-generation', 'gemini'] },
-  'image-edit': { category: 'image', input: 'image', endpoints: ['openai-image-edit', 'gemini-image-generation'] },
+  'image-edit': { category: 'image', input: 'image', endpoints: ['openai-image-edit', 'gemini-image-generation', 'image-generation'] },
   video: { category: 'video', endpoints: ['higgsfield-magi-2-text-to-video', 'vidu-text2video', 'seedance2-native-video', 'minimax-h3-generic-video', 'openai-video', 'videos', 'kling', 'dashscope.wan3.video'] },
   'image-to-video': { category: 'video', input: 'image', endpoints: ['higgsfield-magi-2-image-to-video', 'vidu-img2video', 'kling-image-to-video', 'seedance2-native-video', 'minimax-h3-generic-video', 'openai-video', 'videos'] },
-  'reference-to-video': { category: 'video', endpoints: ['higgsfield-magi-2-reference-to-video', 'vidu-reference2video'] },
+  'reference-to-video': { category: 'video', endpoints: ['higgsfield-magi-2-reference-to-video', 'vidu-reference2video', 'seedance2-native-video'] },
   speech: { category: 'audio', endpoints: ['elevenlabs-tts', 'speech', 'volcengine-ark-audio-generate'] },
-  music: { endpoints: ['elevenlabs-music', 'suno'] },
+  music: { endpoints: ['elevenlabs-music', 'suno-proxy', 'suno'] },
   transcription: { endpoints: ['transcription', 'audio-transcription', 'elevenlabs-transcription'] },
   embeddings: { category: 'vector', endpoints: ['embeddings', 'gemini-embedding'] },
   rerank: { endpoints: ['jina-rerank'] },
-  '3d': { endpoints: ['dashscope.tripo.3d'] }
+  '3d': { endpoints: ['dashscope.tripo.3d', 'tencent.tokenhub.3d', 'volcengine.ark.3d', 'tencent.world2.panorama', 'tencent.world2.scene'] }
 };
 export const taskTypes = Object.keys(tasks);
 const aliases = new Map(Object.entries({
+  decisions: 'decision', '决策': 'decision', '判断': 'decision', '分类': 'decision', '评分': 'decision',
   chat: 'text', 'text-to-image': 'image', 'text-to-video': 'video', audio: 'speech', tts: 'speech', stt: 'transcription', embedding: 'embeddings',
   '文本': 'text', '对话': 'text', '代码': 'coding', '图片': 'image', '生图': 'image', '改图': 'image-edit', '视频': 'video',
   '图生视频': 'image-to-video', '参考生视频': 'reference-to-video', '语音': 'speech', '音乐': 'music', '转写': 'transcription', '向量': 'embeddings', '重排': 'rerank'
@@ -30,7 +33,7 @@ function integer(value, key, min = 0, max = 1000000000) {
 
 function authorized(data) {
   if (data.scope !== 'api-key') throw new Error('Sign in privately with modelsell login to check permitted models.');
-  if (data.warning) throw new Error('Model metadata unavailable. Retry discovery before selecting a model.');
+  if (data.warning && !data.models.some(m => m.protocol_scope === 'key-groups' && m.supported_endpoint_types?.length)) throw new Error('Model metadata unavailable. Retry discovery before selecting a model.');
 }
 
 const positive = n => Number.isFinite(n) && n > 0;
@@ -125,13 +128,18 @@ export function recommend(data, request, flags) {
     if (flags['input-tokens'] != null && Number(flags['input-tokens']) > model.context_length) continue;
     if (flags['output-tokens'] != null && Number(flags['output-tokens']) > model.max_output_tokens) continue;
     if (task === 'music' && model.id.startsWith('suno_') && model.id !== 'suno_music') continue;
-    const advertised = model.supported_endpoint_types || [];
+    const advertised = (model.supported_endpoint_types || []).filter(t => task !== 'decision' || !model.catalog_only?.includes(t));
     if (!advertised.length) continue;
     let fallback;
     try { fallback = resolveProtocol(model.id, model, data.endpoints); } catch { continue; }
     if (fallback.websocket) continue;
-    const supported = spec.endpoints.filter(t => advertised.includes(t) ||
-      (t === fallback.type && ['embeddings','gemini-embedding','jina-rerank','suno','speech','transcription'].includes(t)));
+    const supported = spec.endpoints.filter(t => {
+      if (task === 'image-edit' && t === 'image-generation' && !/seedream-5-5/i.test(model.id)) return false;
+      if (task === 'reference-to-video' && t === 'seedance2-native-video' &&
+        !model.input_modalities?.some(v => ['image','audio','video'].includes(v))) return false;
+      return advertised.includes(t) ||
+      (t === fallback.type && ['embeddings','gemini-embedding','jina-rerank','suno','speech','transcription'].includes(t));
+    });
     const endpoint = flags.endpoint || supported[0];
     if (!endpoint || !supported.includes(endpoint)) continue;
     let protocol;

@@ -10,6 +10,8 @@ configure your coding agents with the same CLI.
 [模型调用指南](docs/model-api.md) ·
 [GitHub Releases](https://github.com/modelsell/modelsell-cli/releases/latest)
 
+**v0.7.0** 新增多账号、结构化决策、本机接入诊断、配置预览和撤销、请求日志、多参考素材与 MCP 精简结果。
+
 **v0.6.1** 默认模型请求改用 `https://api.modelsell.cc`，公开模型目录和价格改从 `https://modelsell.cc` 获取。已保存的登录地址保持不变。
 
 **v0.6.0** 新增工具接入计划、MCP 只读模式、授权模型推荐、基础价格估算和 Key 额度查询。
@@ -40,6 +42,35 @@ Open source under the [MIT License](LICENSE).
 Default API base URL: `https://api.modelsell.cc`
 
 ## 中文说明
+
+### 0.7.0 接入与验证
+
+```sh
+modelsell profile add team
+modelsell profile list
+modelsell profile use team
+modelsell doctor --target codex --profile team --json
+modelsell agent detect
+modelsell agent codex --install --read-only --profile team --dry-run
+modelsell configure --target codex --profile team --dry-run --json
+```
+
+- 原登录保留为 `default`。`profile add` 使用隐藏输入，验证后才保存，可加 `--base-url https://your-gateway.example`。一次性指定 `--profile` 优先于 `MODELSELL_PROFILE` 和 `profile use`。显式指定账号或使用非默认账号时，忽略环境中的 `MODELSELL_API_KEY` 和 `MODELSELL_BASE_URL`。`profile remove NAME` 只删除未选中的命名登录，保留本机历史。
+- `doctor --offline` 只检查本地文件、PATH 和当前版本的只读 MCP 握手。联网检查增加目录、授权、协议与 Key 额度，不提交模型请求。客户端是否已经重载连接，仍需在客户端里确认。`upgrade --check` 单独查询 npm 最新版本并给出升级方式，不会安装。
+- `agent` 添加工具，保留主模型。`agent --installed --install --dry-run` 批量预览已检测到的客户端，实际安装只添加缺失的只读注册，跳过冲突。自动注册支持 Codex、Claude Code 和 WorkBuddy。`configure` 会修改主模型，应用前校验全部目标。对准备执行的命令去掉 `--dry-run` 后再运行。用 `undo CHANGE_ID --dry-run` 预览恢复，`undo CHANGE_ID` 执行恢复。受管字段被再次编辑时会停止，原生客户端无法验证安装时请按 `manual_undo` 操作。
+
+```sh
+modelsell recommend decision --modality text
+modelsell decide MODEL_ID --input "已付款但未到账" --question "是否需要转交账务团队？" --dry-run --json
+modelsell run dola-seedream-5-5-261028 --ref-image a.png --ref-image b.png -p "组合主图" --dry-run
+modelsell run doubao-seedance-2-6-flash-261215 --ref-image a.png --ref-video https://example.org/motion.mp4 -p "参考镜头运动" --dry-run
+modelsell logs --request-id REQUEST_ID
+modelsell usage --recent --by-model --json
+```
+
+使用当前账号授权的完整模型 ID。`decide` 支持多题判断、分类和评分。Seedance 的参考视频需要托管的 HTTP(S) 地址或可用的 `asset://` ID。`--download ./out --compact --json` 返回文件、类型、字节数和可用的用量，MCP 默认精简已保存的媒体，未下载的内联结果可从 `raw_file` 取回。
+
+任务记录按账号、地址和 Key 隔离，旧记录通过本机 `history --profile default --legacy` 查看，`show` 和 `wait` 也支持 `--legacy`。`logs` 与 `usage --recent` 只统计当前 Key 最近窗口中的匹配记录，默认网关最多返回 1,000 条，消费、退款和净额保留服务器额度单位。详见[调用指南](docs/model-api.md)。
 
 ### 项目功能
 
@@ -81,7 +112,7 @@ Default API base URL: `https://api.modelsell.cc`
 - Factory Droid：写入 `customModels`，通过 `apiKeyHelper` 读取 Key。
 - Kimi CLI：写入 ModelSell provider 与模型，默认使用最新的 Kimi 模型。
 - WorkBuddy / CodeBuddy（腾讯）：写入 `models.json` 自定义模型，保留你已有的模型，保存后自动生效。
-- 安全备份：写入前会自动备份已有配置文件，备份后缀为 `.bak.<timestamp>`。
+- 安全备份：写入前会自动备份已有配置文件，备份后缀为 `.bak.<change_id>`。
 
 ### 一键安装
 
@@ -336,6 +367,8 @@ modelsell run MODEL_ID -p "Hello" --dry-run --json
 
 | 工具 | 用途 |
 | --- | --- |
+| `modelsell_decide` | 多题决策，支持判断、分类与评分。只读模式仅允许预览 |
+| `modelsell_logs` | 最近的 Key 日志或按模型汇总，仅完整模式可用 |
 | `modelsell_list_models` | 按关键词、类型搜索当前 Key 可用的模型（精简输出，含文档链接） |
 | `modelsell_describe_model` | 查看模型的协议、路径、参数和 `docs_url` |
 | `modelsell_run_model` | 调用模型，支持 prompt、原生参数、文件上传、下载和 dry-run |
@@ -424,6 +457,28 @@ modelsell configure --target codex --yes  # MODELSELL_API_KEY supplied by the en
 
 ## English
 
+### Getting started with 0.7.0
+
+```sh
+modelsell profile add team
+modelsell profile use team
+modelsell doctor --target codex --profile team --json
+modelsell agent detect
+modelsell agent --installed --install --profile team --dry-run
+modelsell configure --target codex --profile team --dry-run --json
+modelsell recommend decision --modality text
+modelsell decide MODEL_ID --input "Payment missing" --question "Send to billing?" --dry-run
+modelsell run dola-seedream-5-5-261028 --ref-image a.png --ref-image b.png -p "Combine" --dry-run
+modelsell logs --request-id REQUEST_ID
+modelsell usage --recent --by-model --json
+```
+
+- Existing credentials stay under `default`. Add a profile with an optional `--base-url`. `--profile` takes precedence over `MODELSELL_PROFILE` and the active login. Explicit and non-default profiles ignore ambient key and base URL overrides. `profile remove NAME` clears an inactive named login and preserves history. Tasks are isolated by profile, origin and key. Use `--profile default --legacy` with local `history`, `show` or `wait` for pre-0.7 records.
+- `doctor --offline` checks local paths, registrations and a read-only MCP handshake with the current CLI. Confirm the connection in your client after restarting it. Online checks also verify model access and key quota. `upgrade --check` contacts npm for the latest stable version and prints instructions without installing anything.
+- Batch MCP setup adds missing read-only registrations in detected supported clients. `configure` changes the main provider. Remove `--dry-run` on the desired command to apply it. Preview reversal with `undo CHANGE_ID --dry-run` and apply with `undo CHANGE_ID`. Conflicting edits stop recovery. If native registration cannot be verified, follow `manual_undo`.
+- Use an authorized ID and repeat `--question` for predicates, choices or scoring. Repeat `--ref-image`, `--ref-video` and `--ref-audio` where supported. Seedance reference videos require a hosted HTTP(S) URL or an accepted `asset://` ID. Add `--download ./out --compact --json` for file summaries. MCP automatically summarizes saved media and returns `raw_file` for inline media without a download target.
+- Recent usage covers matching rows in the current key’s recent window (normally up to 1,000). Charges, refunds and net consumption use server quota units. Keep the submission `request_id` for follow-up. Async results may also include `query_request_id`.
+
 ### What It Does
 
 `modelsell` provides direct model API access alongside coding agent setup.
@@ -469,7 +524,7 @@ Agent setup supports Codex, Claude Code, Gemini CLI, OpenClaw, OpenCode, Qwen Co
 - Kimi CLI: ModelSell providers and models, defaulting to the newest Kimi model.
 - WorkBuddy / CodeBuddy (Tencent): custom models in `models.json`, keeping your existing models; changes apply without a restart.
 - Safe backups: existing config files are backed up before writes with a
-  `.bak.<timestamp>` suffix.
+  `.bak.<change_id>` suffix.
 
 ### One-Line Install
 
@@ -732,6 +787,8 @@ and other agents call the ModelSell models available to the current key.
 
 | Tool | Purpose |
 | --- | --- |
+| `modelsell_decide` | Predicates, choices and scores. Preview only in read-only mode |
+| `modelsell_logs` | Recent key logs or per-model totals in full mode |
 | `modelsell_list_models` | Search models available to your key (compact, with docs links) |
 | `modelsell_describe_model` | Protocol, path, parameters and `docs_url` for a model |
 | `modelsell_run_model` | Run a model with a prompt, native input, uploads, downloads or dry-run |

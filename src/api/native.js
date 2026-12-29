@@ -40,7 +40,6 @@ export function nativeOptions(type, route) {
     case 'dashscope-audio-websocket': return { websocket: true, parameters: {} };
     case 'volcengine-ark-audio-generate': return { parameters: { content, audio_config: field('object', 'Audio settings'), watermark: field('boolean', 'Enable watermark'), include: field('array', 'Additional result fields') } };
     case 'audio-transcription': return { multipart: true, fileField: 'file', parameters: { language: string('Input language'), response_format: string('Transcript format') } };
-    case 'gemini-decisions': return { parameters: { input: required('string', 'Decision input'), questions: required('object', 'Named decision criteria') } };
     case 'dashscope.wan3.video': return { parameters: { input: required('object', 'Native generation input'), parameters: field('object', 'Generation settings') } };
     case 'minimax-h3-platform': return { parameters: { ...h3, extra: field('object', 'Additional generation options') } };
     case 'minimax-h3-native': return {
