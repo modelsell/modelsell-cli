@@ -1,0 +1,4 @@
+.build/
+dist/
+*.syso
+node_modules/

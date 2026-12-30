@@ -51,6 +51,8 @@ test('per-model endpoint metadata overrides the global endpoint map and exposes 
 });
 
 test('compact summaries drop pricing internals and truncate descriptions', () => {
+  assert.deepEqual(summarizeModel({ capabilities: [] }).capabilities, []);
+  assert.equal('capabilities' in summarizeModel({}), false);
   const summary = summarizeModel({ ...pricing.data[0], id: 'chat' });
   assert.equal(summary.billing_expr, undefined);
   assert.equal(summary.description.length, 160);

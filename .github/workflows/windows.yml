@@ -1,0 +1,124 @@
+name: Windows desktop
+
+on:
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: Keep the unsigned packages as workflow artifacts
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            windows/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: windows/go.mod
+          cache-dependency-path: windows/go.sum
+      - name: Prepare dependencies and NSIS
+        shell: pwsh
+        run: |
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm ci --prefix windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $compiler = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'NSIS\makensis.exe'
+          if (!(Test-Path -LiteralPath $compiler)) {
+            choco install nsis --yes --no-progress
+          }
+          if (!(Test-Path -LiteralPath $compiler)) { throw 'NSIS not found' }
+          "MAKENSIS=$compiler" >> $env:GITHUB_ENV
+      - name: Test credential helpers with Windows paths
+        run: node --test test/windows-auth.test.js
+      - name: Test desktop UI and Go packages
+        working-directory: windows
+        run: npm test
+      - name: Validate Windows build
+        working-directory: windows
+        run: go vet -tags desktop,production ./...
+      - name: Build installer and portable archive
+        working-directory: windows
+        run: npm run package
+      - name: Test packaged helper against a local API
+        working-directory: windows
+        env:
+          MODELSELL_TEST_BUNDLE: '1'
+        run: go test -count=1 -run TestCLIIntegration -v ./internal/bridge
+      - name: Exercise bundled CLI, MCP and native window in an isolated profile
+        shell: pwsh
+        run: |
+          $runtime = 'Microsoft\EdgeWebView\Application\*\msedgewebview2.exe'
+          if (!(Test-Path (Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) $runtime)) -and
+              !(Test-Path (Join-Path $env:LOCALAPPDATA $runtime))) {
+            $installer = Join-Path $env:RUNNER_TEMP 'MicrosoftEdgeWebview2Setup.exe'
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $installer
+            $sig = Get-AuthenticodeSignature -LiteralPath $installer
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'CN=Microsoft Corporation,') {
+              throw 'Cannot verify the WebView2 installer'
+            }
+            $bootstrap = Start-Process -FilePath $installer -ArgumentList '/silent','/install' -Wait -PassThru
+            if ($bootstrap.ExitCode -ne 0) { throw 'WebView2 installation failed' }
+          }
+          ./windows/scripts/smoke.ps1 -Launch
+      - name: Verify package checksums and per-user installation
+        shell: pwsh
+        working-directory: windows/dist
+        run: |
+          $version = (Get-Content ../../package.json -Raw | ConvertFrom-Json).version
+          $setup = "ModelSell-Setup-$version-x64.exe"
+          foreach ($file in @($setup, "ModelSell-Windows-$version-x64.zip")) {
+            $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash
+            if ((Get-Content -Raw -LiteralPath "$file.sha256").Trim() -ne "$hash  $file") { throw "Invalid checksum for $file" }
+          }
+          $folder = Join-Path $env:LOCALAPPDATA 'Programs\ModelSell'
+          $entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ModelSell'
+          if ((Test-Path -LiteralPath $folder) -or (Test-Path -LiteralPath $entry)) { throw 'Expected a clean runner' }
+          $null = New-Item -ItemType Directory -Path $folder
+          Set-Content -LiteralPath "$folder\keep.txt" -Value 'unrelated'
+          Set-Content -LiteralPath "$folder\README.txt" -Value 'unowned'
+          $process = Start-Process -FilePath ".\$setup" -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -eq 0 -or (Get-Content "$folder\README.txt") -ne 'unowned' -or (Test-Path $entry)) {
+            throw 'Existing files must block an unowned install'
+          }
+          Remove-Item -LiteralPath "$folder\README.txt"
+          foreach ($operation in 'install','upgrade','resume') {
+            if ($operation -eq 'resume') {
+              # Simulate a first installation stopped after its first file.
+              $null = New-Item -Path $entry -Force
+              Set-ItemProperty -LiteralPath $entry -Name Installing -Value $folder
+              Set-Content -LiteralPath "$folder\README.txt" -Value 'partial'
+            }
+            $process = Start-Process -FilePath ".\$setup" -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode -ne 0) { throw "$operation failed" }
+            if ((Get-ItemProperty -LiteralPath $entry).Installing) { throw 'Stale install marker' }
+            if ((Get-ItemProperty -LiteralPath $entry).DisplayVersion -ne $version) { throw 'Wrong installed version' }
+            foreach ($path in 'ModelSell.exe','helpers\modelsell.exe','README.txt') {
+              if ((Get-FileHash "$folder\$path").Hash -ne (Get-FileHash ".\ModelSell\$path").Hash) { throw "Installed payload mismatch $path" }
+            }
+            if ($operation -eq 'install') { continue }
+            $process = Start-Process -FilePath "$folder\Uninstall.exe" -ArgumentList '/S' -Wait -PassThru
+            if ($process.ExitCode -ne 0 -or (Test-Path -LiteralPath $entry) -or (Test-Path "$folder\ModelSell.exe") -or
+                (Test-Path "$folder\helpers\modelsell.exe") -or (Get-Content "$folder\keep.txt") -ne 'unrelated') { throw 'Uninstall check failed' }
+          }
+      - uses: actions/upload-artifact@v4
+        if: inputs.upload
+        with:
+          name: modelsell-windows-x64
+          if-no-files-found: error
+          path: |
+            windows/dist/ModelSell-Setup-*-x64.exe
+            windows/dist/ModelSell-Windows-*-x64.zip
+            windows/dist/*.sha256

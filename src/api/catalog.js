@@ -74,5 +74,7 @@ export function summarizeModel(m) {
     description: description.length > 160 ? description.slice(0, 157) + '...' : description || undefined,
     docs: docs.length ? docs : undefined
   };
-  return Object.fromEntries(Object.entries(summary).filter(([, v]) => v !== undefined && v !== null && !(Array.isArray(v) && !v.length)));
+  // Missing tool metadata is unknown. An explicit [] rules out tool calls.
+  return Object.fromEntries(Object.entries(summary).filter(([key, v]) =>
+    v != null && (key === 'capabilities' || !Array.isArray(v) || v.length)));
 }

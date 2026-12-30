@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import TOML from '@iarna/toml';
 
 import { applyConfiguration } from '../src/config-writer.js';
+import { undoChange } from '../src/api/changes.js';
 
 async function tempHome() {
   return mkdtemp(path.join(tmpdir(), 'modelsell-cli-'));
@@ -92,6 +93,24 @@ test('writes Claude Code settings env without removing unrelated settings', asyn
   assert.equal(settings.env.ANTHROPIC_DEFAULT_OPUS_MODEL, 'claude-opus-5-5');
   assert.equal(settings.env.ANTHROPIC_DEFAULT_HAIKU_MODEL, 'claude-haiku-5-5');
   assert.equal(settings.env.CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY, '1');
+});
+
+test('Claude uses the selected model even with an independent override, and undo restores it', async t => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, '.claude', 'settings.json');
+  await mkdir(path.dirname(file));
+  const before = JSON.stringify({ env: { ANTHROPIC_MODEL: 'previous', ANTHROPIC_DEFAULT_SONNET_MODEL: 'sonnet' } });
+  await writeFile(file, before);
+  const args = { homeDir: home, targets: ['claude'], apiKey: 'test-key', model: 'new-model' };
+  const plan = await applyConfiguration({ ...args, dryRun: true });
+  assert.equal(await readFile(file, 'utf8'), before);
+  const change = await applyConfiguration({ ...args, previewID: plan.preview_id });
+  const after = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(after.env.ANTHROPIC_MODEL, undefined);
+  assert.equal(after.model, 'new-model');
+  await undoChange(change.change_id, { env: { HOME: home } });
+  assert.equal(await readFile(file, 'utf8'), before);
 });
 
 test('writes Gemini settings and env file', async () => {
@@ -233,11 +252,39 @@ const recommendations = {
 };
 const authCommand = { command: '/opt/model sell/modelsell', args: [] };
 
+test('Qwen never shares a new account key with old routes and leaves unrelated providers intact', async t => {
+  const home = await tempHome();
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = path.join(home, '.qwen', 'settings.json');
+  const args = { homeDir: home, targets: ['qwen'], recommendations, profile: 'work', apiKey: 'new-key' };
+  await applyConfiguration({ ...args, profile: 'old', apiKey: 'old-key', baseUrl: 'https://custom.invalid' });
+  const before = JSON.parse(await readFile(file, 'utf8'));
+  const own = { id: 'own', baseUrl: 'https://api.modelsell.cc/v1', envKey: 'MINE' };
+  before.modelProviders.openai.unshift(own);
+  const saved = JSON.stringify(before);
+  await writeFile(file, saved);
+  const change = await applyConfiguration(args);
+  const after = JSON.parse(await readFile(file, 'utf8'));
+  assert.equal(after.env.MODELSELL_API_KEY, args.apiKey);
+  assert.deepEqual(after.modelProviders.openai[0], own);
+  const all = Object.values(after.modelProviders).flat().filter(m => m.envKey === 'MODELSELL_API_KEY');
+  assert.equal(all.length, recommendations.textModels.length);
+  assert.ok(all.every(m => new URL(m.baseUrl).origin === 'https://api.modelsell.cc'));
+  await undoChange(change.change_id, { env: { HOME: home } });
+  assert.equal(await readFile(file, 'utf8'), saved);
+  before.modelProviders.other = [{ ...own, baseUrl: 'https://custom.invalid', envKey: 'MODELSELL_API_KEY' }];
+  const conflict = JSON.stringify(before);
+  await writeFile(file, conflict);
+  await assert.rejects(applyConfiguration(args), /MODELSELL_API_KEY/);
+  assert.equal(await readFile(file, 'utf8'), conflict);
+});
+
 test('writes Qwen Code model providers without touching other routes', async () => {
   const home = await tempHome();
   await mkdir(path.join(home, '.qwen'), { recursive: true });
   await writeFile(path.join(home, '.qwen', 'settings.json'), JSON.stringify({
-    modelProviders: { openai: [{ id: 'mine', baseUrl: 'https://example.com/v1', envKey: 'MINE' }, { id: 'stale', baseUrl: 'https://api.modelsell.cc/v1' }] },
+    modelProviders: { openai: [{ id: 'mine', baseUrl: 'https://example.com/v1', envKey: 'MINE' },
+      { id: 'stale', name: 'old (ModelSell)', envKey: 'MODELSELL_API_KEY', baseUrl: 'https://api.modelsell.cc/v1' }] },
     env: { MINE: 'x' }
   }), 'utf8');
 
@@ -288,7 +335,8 @@ test('writes Droid custom models with a key helper and per-protocol providers', 
   assert.equal(byId['claude-sonnet-5-5'].authMode, 'bearer');
   assert.equal(byId['qwen3.7-plus'].provider, 'generic-chat-completion-api');
   assert.equal(byId['kimi-k3.1-pro'].noImageSupport, false);
-  assert.equal(byId['qwen3.7-plus'].apiKeyHelper, "'/opt/model sell/modelsell' auth token --base-url https://api.modelsell.cc");
+  const executable = process.platform === 'win32' ? '"/opt/model sell/modelsell"' : "'/opt/model sell/modelsell'";
+  assert.equal(byId['qwen3.7-plus'].apiKeyHelper, executable + ' auth token --base-url https://api.modelsell.cc');
   assert.equal(byId['qwen3.7-plus'].maxContextLimit, 1000000 - 131072);
   assert.doesNotMatch(JSON.stringify(settings), /sk-droid/);
 });

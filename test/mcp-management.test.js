@@ -142,6 +142,30 @@ test('a different registration between preview and removal cannot be deleted, in
   assert.equal(await readFile(shared, 'utf8'), project);
 });
 
+test('removing Claude local MCP reveals the user registration and warns before writing', async t => {
+  const { agent, inspect, home, write, run } = await fixture(t);
+  const server = { command: 'modelsell', args: ['mcp', '--profile', 'other'] };
+  const config = JSON.stringify({
+    projects: { [home]: { mcpServers: { modelsell: { command: 'modelsell', args: ['mcp', '--read-only'] } } } },
+    mcpServers: { modelsell: server }
+  });
+  const file = await write('.claude.json', config);
+  const local = await inspect('claude');
+  const remove = ['claude', '--remove', '--registration-id', local.registration_id];
+  const plan = await agent(...remove, '--dry-run');
+  assert.equal(plan.scope, 'local');
+  assert.equal(plan.remaining.scope, 'user');
+  assert.equal(plan.remaining.read_only, false);
+  assert.equal(plan.remaining.profile, 'other');
+  assert.equal(await readFile(file, 'utf8'), config);
+  const result = await agent(...remove);
+  assert.deepEqual(result.remaining, plan.remaining);
+  assert.deepEqual(await inspect('claude'), plan.remaining);
+  assert.deepEqual(JSON.parse(await readFile(file, 'utf8')).mcpServers.modelsell, server);
+  assert.ok((await run('undo', result.change_id)).changed);
+  assert.equal(await readFile(file, 'utf8'), config);
+});
+
 test('Codex MCP undo preserves later model edits, other servers and comments', async t => {
   const { run, agent, inspect } = await fixture(t);
   const install = await agent('codex', '--install', '--bundled');

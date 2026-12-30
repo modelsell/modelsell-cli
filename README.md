@@ -10,6 +10,8 @@ configure your coding agents with the same CLI.
 [模型调用指南](docs/model-api.md) ·
 [GitHub Releases](https://github.com/modelsell/modelsell-cli/releases/latest)
 
+桌面应用提供 [Windows 10 / 11 x64 版（本地构建）](windows/README.md) 和 [Mac 版](macOS/README.md)。两者均内置 CLI，支持查看用量、配置 Agent、管理 MCP 和切换接口节点。
+
 **v0.7.1** 新增 [Mac 原生应用](macOS/README.md)、MCP 安装与删除、官方接口列表、本机网络测速和按账号切换接口。切换时会自动同步该账号已配置的 Agent，并保留所选模型。
 
 **v0.7.0** 新增多账号、结构化决策、本机接入诊断、配置预览和撤销、请求日志、多参考素材与 MCP 精简结果。
@@ -123,12 +125,13 @@ modelsell usage --recent --by-model --json
 - Codex：通过 `modelsell auth token` 命令鉴权，Key 不写入 `config.toml`，也不会覆盖
   `~/.codex/auth.json` 里的 ChatGPT 登录。
 - Claude Code：写入网关凭据、各模型档位（Sonnet/Opus/Haiku/Fable）和
-  `/model` 网关模型发现。
+  `/model` 网关模型发现。应用配置时会移除设置文件中的 `env.ANTHROPIC_MODEL`，让所选模型生效。可用 `undo` 恢复。
 - OpenClaw：GPT 走 Responses、Claude 走 Anthropic Messages、其余模型走 Chat
   Completions，并写入真实的上下文长度。
 - OpenCode：写入 `modelsell` 自定义 provider 和推荐模型。
 - Qwen Code：在 `modelProviders` 中加入 ModelSell 路由（GPT 用 Responses、Claude 用
-  Anthropic、其余用 Chat Completions），不影响已有的其他 provider。
+  Anthropic、其余用 Chat Completions）。重新配置会替换 ModelSell 生成的旧路由。
+  若其他 provider 也使用 `MODELSELL_API_KEY`，请先为它指定独立的 `envKey`，避免切换账户时共用新密钥。
 - Crush：在 `crushrc` 中写入一段可重复替换的 ModelSell 配置，Key 通过
   `modelsell auth token` 读取，不写入文件。
 - Factory Droid：写入 `customModels`，通过 `apiKeyHelper` 读取 Key。

@@ -1,6 +1,6 @@
 import { ChangeSet, parseConfig, replaceBlock, setEnvironment, CRUSH_BEGIN, CRUSH_END } from './api/changes.js';
 import path from 'node:path';
-import { agentPaths, providerFile, shellQuote } from './agent-paths.js';
+import { agentPaths, providerFile, shellQuote, cmdQuote } from './agent-paths.js';
 import TOML from '@iarna/toml';
 import { modelsForTarget, recommendModels, routeOf } from './agent-models.js';
 import { configDir, DEFAULT_BASE_URL } from './api/config.js';
@@ -116,8 +116,8 @@ async function configureClaude(options) {
   const model = pickModel(options, 'claude');
   const families = options.recommendations.claudeFamilies;
   const env = { ...(isPlainObject(settings.env) ? settings.env : {}) };
-  // Earlier versions pinned ANTHROPIC_MODEL, which overrides /model on every launch.
-  if (env.ANTHROPIC_MODEL && env.ANTHROPIC_MODEL === env.ANTHROPIC_DEFAULT_SONNET_MODEL) delete env.ANTHROPIC_MODEL;
+  // Any local override would take precedence over the model selected here.
+  delete env.ANTHROPIC_MODEL;
   // The model setting works on every Claude Code version and /model can still change it.
   settings.model = model;
   settings.env = {
@@ -261,7 +261,11 @@ const isModelSellUrl = (url, options) => typeof url === 'string' && stripTrailin
 const authArgs = options => [...options.authCommand.args, 'auth', 'token',
   ...(options.profile ? ['--config-dir', options.rootDir] : []),
   '--base-url', options.baseUrl, ...(options.profile ? ['--profile', options.profile] : [])];
-const authCommandLine = options => [options.authCommand.command, ...authArgs(options)].map(shellQuote).join(' ');
+function authCommandLine(options, quote = shellQuote) {
+  const words = [options.authCommand.command, ...authArgs(options)].map(quote);
+  if (words.includes(null)) throw new Error('Unsafe character in a Windows Droid helper path or API address. Choose a path without shell expansions.');
+  return words.join(' ');
+}
 
 async function configureQwen(options) {
   const { filePath } = options;
@@ -269,8 +273,22 @@ async function configureQwen(options) {
   const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'qwen');
   const providers = isPlainObject(settings.modelProviders) ? settings.modelProviders : {};
-  // Replace only ModelSell routes; other providers in the shared buckets stay as they are.
-  const keep = id => (Array.isArray(providers[id]) ? providers[id] : []).filter(m => !isModelSellUrl(m?.baseUrl, options));
+  // Qwen shares one variable across all routes. Remove our old routes even
+  // when changing origins, and never redirect a user-defined route to a new key.
+  const keep = {};
+  for (const [type, entries] of Object.entries(providers)) {
+    const managed = type === 'openai' || type === 'anthropic';
+    if (!Array.isArray(entries)) {
+      if (managed) throw new Error('Invalid Qwen modelProviders configuration.');
+      continue;
+    }
+    const kept = entries.filter(m => {
+      if (m?.envKey !== 'MODELSELL_API_KEY') return true;
+      if (managed && typeof m.name === 'string' && m.name.endsWith(' (ModelSell)')) return false;
+      throw new Error('Qwen provider already uses MODELSELL_API_KEY. Choose a different envKey for that route first.');
+    });
+    if (managed) keep[type] = kept;
+  }
   const entry = (m, baseUrl) => ({
     id: m.id,
     name: `${m.name || m.id} (ModelSell)`,
@@ -283,9 +301,9 @@ async function configureQwen(options) {
   const models = agentModels(options, model);
   settings.modelProviders = {
     ...providers,
-    openai: [...keep('openai'), ...models.filter(m => routeOf(m) !== 'anthropic').map(m => entry(m, ensureV1Url(options.baseUrl)))],
+    openai: [...(keep.openai || []), ...models.filter(m => routeOf(m) !== 'anthropic').map(m => entry(m, ensureV1Url(options.baseUrl)))],
     // The Anthropic SDK appends /v1/messages itself, so this route takes the bare origin.
-    anthropic: [...keep('anthropic'), ...models.filter(m => routeOf(m) === 'anthropic').map(m => entry(m, options.baseUrl))]
+    anthropic: [...(keep.anthropic || []), ...models.filter(m => routeOf(m) === 'anthropic').map(m => entry(m, options.baseUrl))]
   };
   settings.env = { ...(isPlainObject(settings.env) ? settings.env : {}), MODELSELL_API_KEY: options.apiKey };
   const selected = models.find(m => m.id === model);
@@ -312,7 +330,7 @@ async function configureCrush(options) {
     ...(m.maxTokens ? ['--default-max-tokens', String(Math.min(m.maxTokens, 64000))] : []),
     ...(m.input?.includes('image') ? ['--supports-images', 'true'] : [])
   ].map(shellQuote).join(' ');
-  // Only offer Chat Completions models. The helper keeps credentials out of crushrc.
+  // Crush interprets crushrc as Bash on every platform, including Windows.
   const block = [
     CRUSH_BEGIN,
     `provider add modelsell --name ModelSell --type openai-compat --base-url ${shellQuote(ensureV1Url(options.baseUrl))} --api-key "$(${authCommandLine(options)})"`,
@@ -333,7 +351,7 @@ async function configureDroid(options) {
 
   const settings = await readSettings(options, filePath);
   const model = pickModel(options, 'droid');
-  const helper = authCommandLine(options);
+  const helper = authCommandLine(options, process.platform === 'win32' ? cmdQuote : shellQuote);
   const entry = m => {
     const route = routeOf(m);
     return {

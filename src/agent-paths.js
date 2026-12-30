@@ -31,3 +31,14 @@ export function shellQuote(value) {
   const text = String(value);
   return /^[A-Za-z0-9_./:@%+=,-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
 }
+
+// Droid's Windows shell command needs cmd.exe-compatible quoting. Quoting
+// doesn't disable %VAR% and delayed !VAR! expansion. Reject those and script
+// delimiters instead of creating a command that could use a different login.
+export function cmdQuote(value) {
+  const text = String(value);
+  if (/[\x00-\x1f\x7f"%!\x60$]/.test(text)) return null;
+  if (/^[A-Za-z0-9_./:@+=,-]+$/.test(text)) return text;
+  // A trailing backslash before a closing quote must survive argv decoding.
+  return '"' + text.replace(/\\+$/, tail => tail + tail) + '"';
+}

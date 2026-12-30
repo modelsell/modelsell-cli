@@ -677,7 +677,7 @@ function allowRemoval(source, server) {
   info.registration_id = createHash('sha256').update(JSON.stringify([info.file, info.scope, keys, server])).digest('hex');
 }
 
-async function registration(slug, env, cwd, preferUser = false) {
+async function registration(slug, env, cwd, preferUser = false, skipScope) {
   const home = env.HOME || env.USERPROFILE;
   if (!home || !path.isAbsolute(home)) throw new Error('An absolute user home is required.');
   const sources = [];
@@ -697,6 +697,7 @@ async function registration(slug, env, cwd, preferUser = false) {
   const snapshots = new Map();
   let first;
   for (const [file, scope, keys] of sources) {
+    if (scope === skipScope) continue;
     if (!snapshots.has(file)) snapshots.set(file, await readConfig(file));
     const raw = snapshots.get(file);
     const empty = raw === undefined || (file.endsWith('.toml') && !raw.trim());
@@ -755,10 +756,21 @@ async function removeRegistration(slug, flags, env, cwd) {
   const blocked = (info.status !== 'missing' && !info.removable) ||
     (id !== undefined && id !== info.registration_id);
   const preview = { ...info, conflict: blocked, writes_credentials: false, would_change: !blocked && info.removable };
+  // Claude's project or user registration can become active after deleting
+  // the local one, even when both live in the same file. Never delete both.
+  async function remaining(skipScope) {
+    if (slug !== 'claude-code') return;
+    try {
+      const next = (await registration(slug, env, cwd, false, skipScope)).info;
+      if (next.status !== 'missing') return next;
+    } catch { return { status: 'invalid' }; }
+  }
+  if (flags['dry-run'] && preview.would_change) preview.remaining = await remaining(info.scope);
   if (flags['dry-run']) return { ...preview, dry_run: true, changed: false };
   if (blocked) throw new Error('MCP registration changed or is not a removable local ModelSell entry. Refresh and check the client.');
   if (!info.removable) return { ...info, changed: false };
-  return { ...await writeRegistration(source, undefined, env), removed: true };
+  const result = await writeRegistration(source, undefined, env);
+  return { ...result, removed: true, remaining: await remaining() };
 }
 
 async function install(slug, args, env, cwd, run, dryRun, readOnly, profile, bundled) {

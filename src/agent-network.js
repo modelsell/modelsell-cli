@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { agentPaths, providerFile, shellQuote } from './agent-paths.js';
+import { agentPaths, providerFile, shellQuote, cmdQuote } from './agent-paths.js';
 import { parseConfig } from './api/changes.js';
 
 // The .env parser retains the whole assignment so edits can preserve comments.
@@ -74,10 +74,16 @@ function rewrite(target, file, text, { baseUrl, apiKey, profile, next }, rootDir
     const token = pinned ? args.slice(0, -2) : args;
     if (token.at(-2) !== '--base-url') return;
     const suffix = token.slice(0, -2);
-    const root = shell ? shellQuote(rootDir).split(' ') : [rootDir];
     const matches = parts => parts.length <= suffix.length && parts.every((v, i) => v === suffix.at(i - parts.length));
-    // Match older helpers too, but never rewrite one bound to another root.
-    if (matches(['auth', 'token']) || matches(['auth', 'token', '--config-dir', ...root])) return address(token.at(-1));
+    if (matches(['auth', 'token'])) return address(token.at(-1));
+    // Older versions wrote POSIX syntax for Droid on Windows. Match both
+    // spellings of this exact root, without interpreting shell commands.
+    const roots = shell ? [shellQuote(rootDir).split(' ')] : [[rootDir]];
+    if (target === 'droid' && process.platform === 'win32') {
+      const quoted = cmdQuote(rootDir);
+      if (quoted) roots.push(quoted.split(' '));
+    }
+    if (roots.some(root => matches(['auth', 'token', '--config-dir', ...root]))) return address(token.at(-1));
   }
   const command = value => typeof value === 'string' ? helper(value.split(' '), true) : undefined;
   const isModelSell = name => typeof name === 'string' && name.endsWith(' (ModelSell)');
