@@ -12,6 +12,8 @@ configure your coding agents with the same CLI.
 
 桌面应用提供 [Windows 10 / 11 x64 版（本地构建）](windows/README.md) 和 [Mac 版](macOS/README.md)。两者均内置 CLI，支持查看用量、配置 Agent、管理 MCP 和切换接口节点。
 
+**v0.8.0** 可用 `modelsell discover` 或 MCP 工具 `modelsell_discover` 匿名查找模型、阅读接口说明并查看哪些操作可能计费。
+
 **v0.7.1** 新增 [Mac 原生应用](macOS/README.md)、MCP 安装与删除、官方接口列表、本机网络测速和按账号切换接口。切换时会自动同步该账号已配置的 Agent，并保留所选模型。
 
 **v0.7.0** 新增多账号、结构化决策、本机接入诊断、配置预览和撤销、请求日志、多参考素材与 MCP 精简结果。
@@ -46,6 +48,55 @@ Open source under the [MIT License](LICENSE).
 Default API base URL: `https://api.modelsell.cc`
 
 ## 中文说明
+
+### 0.8.0 匿名查模型，再用自己的 Key 验证
+
+`modelsell discover` 默认显示站点概览。即使已登录，它也不会发送 Key 或提交模型请求。下面的示例查找接受文本输入的图片模型。把 `MODEL_ID` 换成结果中的完整 ID，包括原有斜线。
+
+```sh
+modelsell discover --json
+modelsell discover models --type image --modality text --limit 5 --json
+modelsell discover schema MODEL_ID --json
+modelsell discover guide MODEL_ID
+modelsell discover actions generate_image --json
+```
+
+用 `modelsell discover capabilities --json` 查看可选能力，`modelsell discover openapi --json` 读取常用模型 API 的定义。
+`discover models` 默认最多显示 20 条。可组合 `--type`、`--modality`、`--capability` 和 `--endpoint`，用 `--limit` 指定 1 到 100 条，用 `--offset` 跳过前面的匹配项。站点声明 `model_search` 时在服务端筛选和分页，旧站保留本地筛选。`models` 支持相同筛选，登录后默认限定在当前 Key 的授权范围内。
+
+检查 `source`。旧站可从 `/api/pricing` 提供模型信息。官方站暂未开放操作目录或 OpenAPI 时，CLI 会标明使用随包参考副本。第三方站点不会套用官方副本。更多用法见[匿名发现指南](docs/model-api.md#匿名发现)。
+
+需要验证调用时，确认 API 地址后，在自己的终端运行 `modelsell login`。预览文本请求时，请从 `scope: "api-key"` 的结果中选取 `TEXT_MODEL_ID`。
+
+```sh
+modelsell models --type text --compact --json
+modelsell schema TEXT_MODEL_ID --json
+modelsell run TEXT_MODEL_ID -p "Hello" --dry-run --json
+```
+
+看到 `submit: false` 即可结束接入验证。实际生成可能计费，请另行确认。
+
+### Agent 设备授权与离线模拟
+
+先用 `modelsell sandbox --json` 查看离线示例。它只返回模拟结果，不联网、不收费。要访问自己的模型，请确认使用 `modelsell auth --help` 中包含设备授权的新版本，且官网已启用这项功能。
+
+```sh
+modelsell auth register --agent --name "My Agent" --json
+# 用户在 https://modelsell.com/activate 输入本机显示的验证码并确认工作区
+modelsell auth login --device --wait --json
+modelsell auth permissions --json
+modelsell budget --json
+modelsell device models --type text --limit 5 --json
+modelsell device describe MODEL_ID --json
+modelsell device estimate MODEL_ID --input-tokens 100 --output-tokens 32 --json
+modelsell device preview MODEL_ID --endpoint ENDPOINT -p "Hello" --max-tokens 32 --json
+```
+
+使用多个配置时，每一步都带上同一个配置名，例如 `--profile robot`。等待确认时，`next` 给出的登录命令会保留该配置名。撤销时也要指定配置，例如 `modelsell auth revoke --profile robot`。
+
+设备授权默认只读。用完整 ID 和 `remote_endpoints` 中的值替换占位符。登录省略 `--wait` 时只检查一次，`pending_claim` 表示仍待用户确认。授权只用于 `https://modelsell.com` 的远程工具，与普通 API Key 登录及本地 stdio MCP 相互独立。不要公开验证码或读取凭据文件。
+
+如需付费，在首次注册时加 `--allow-run`，由用户在官网勾选并设置额度。预览后保留 `submission_id`。取得用户确认后，按原参数执行 `modelsell device run MODEL_ID --endpoint ENDPOINT -p "Hello" --max-tokens 32 --preview-id PREVIEW_ID --confirm --json`。超时或中断先用 `modelsell receipt SUBMISSION_ID --json` 核对，避免重复提交。用 `modelsell device task TASK_ID --endpoint ENDPOINT --json` 查询异步任务。结束时用 `modelsell auth revoke --json` 撤销。详见[设备授权指南](docs/model-api.md#设备授权)。
 
 ### 官方接口与本机网络测试
 
@@ -359,8 +410,7 @@ codex plugin marketplace add modelsell/modelsell-cli
 codex plugin add modelsell@modelsell
 ```
 
-插件自带 `modelsell mcp` 服务，需要先安装 CLI 并登录（`modelsell login` 或设置
-`MODELSELL_API_KEY`）。网络权限和确认提示由客户端决定。只需发现和预览时，可以单独注册 `modelsell mcp --read-only`，避免重复加载插件和服务。
+插件自带 `modelsell mcp` 服务，需要先安装 CLI。0.8.0 的 `modelsell_discover` 无需登录。查询授权或调用模型前，请使用 `modelsell login` 或私下设置 `MODELSELL_API_KEY`。网络权限和确认提示由客户端决定。只需发现和预览时，可以单独注册 `modelsell mcp --read-only`，避免重复加载插件和服务。
 
 ### 从一句话开始
 
@@ -396,7 +446,8 @@ modelsell run MODEL_ID -p "Hello" --dry-run --json
 | --- | --- |
 | `modelsell_decide` | 多题决策，支持判断、分类与评分。只读模式仅允许预览 |
 | `modelsell_logs` | 最近的 Key 日志或按模型汇总，仅完整模式可用 |
-| `modelsell_list_models` | 按关键词、类型搜索当前 Key 可用的模型（精简输出，含文档链接） |
+| `modelsell_discover` | 匿名读取公开模型、能力、Schema、指南、操作目录和 OpenAPI，支持只读模式 |
+| `modelsell_list_models` | 搜索并筛选模型，登录后默认返回当前 Key 授权的模型 |
 | `modelsell_describe_model` | 查看模型的协议、路径、参数和 `docs_url` |
 | `modelsell_run_model` | 调用模型，支持 prompt、原生参数、文件上传、下载和 dry-run |
 | `modelsell_get_task` | 查询或继续等待异步任务，不会重复提交 |
@@ -483,6 +534,55 @@ modelsell configure --target codex --yes  # MODELSELL_API_KEY supplied by the en
 - CodeBuddy: `~/.codebuddy/models.json`
 
 ## English
+
+### 0.8.0 Browse public models and check access
+
+`modelsell discover` defaults to the site overview. It never sends an API key or submits a model request, even when signed in. Find image models that accept text, then replace `MODEL_ID` with an exact ID from the results, including any slashes.
+
+```sh
+modelsell discover --json
+modelsell discover models --type image --modality text --limit 5 --json
+modelsell discover schema MODEL_ID --json
+modelsell discover guide MODEL_ID
+modelsell discover actions generate_image --json
+```
+
+Use `modelsell discover capabilities --json` for available filters and `modelsell discover openapi --json` for common model API definitions.
+`discover models` returns up to 20 matches by default. Combine `--type`, `--modality`, `--capability` and `--endpoint` to narrow the search. Set `--limit` from 1 to 100 and `--offset` to skip earlier matches. Sites advertising `model_search` filter and paginate server-side. Older catalogs are filtered locally. The same filters work with `models`, which defaults to the current key’s authorized scope when signed in.
+
+Check `source`. Older sites can supply model metadata through `/api/pricing`. If the official site lacks the action directory or OpenAPI document, the CLI labels the bundled reference it uses. Third-party sites never inherit those references.
+
+To verify access, confirm your API origin and run `modelsell login` in your private terminal. For this text preview, choose `TEXT_MODEL_ID` from results with `scope: "api-key"`.
+
+```sh
+modelsell models --type text --compact --json
+modelsell schema TEXT_MODEL_ID --json
+modelsell run TEXT_MODEL_ID -p "Hello" --dry-run --json
+```
+
+Stop at `submit: false` for setup. Obtain separate approval for billable generation.
+
+### Scoped device grants and offline simulation
+
+Use `modelsell sandbox --json` to simulate a request locally. No model is called. For the steps below, check `modelsell auth --help` for device support. The official site must enable remote MCP.
+
+```sh
+modelsell auth register --agent --name "My Agent" --json
+# Open https://modelsell.com/activate privately and confirm the code and workspace
+modelsell auth login --device --wait --json
+modelsell auth permissions --json
+modelsell budget --json
+modelsell device models --type text --limit 5 --json
+modelsell device describe MODEL_ID --json
+modelsell device estimate MODEL_ID --input-tokens 100 --output-tokens 32 --json
+modelsell device preview MODEL_ID --endpoint ENDPOINT -p "Hello" --max-tokens 32 --json
+```
+
+With multiple profiles, use the same flag at every step, for example `--profile robot`. While approval is pending, the login command in `next` keeps that profile selected. Specify it when revoking access too, for example `modelsell auth revoke --profile robot`.
+
+Access defaults to read-only. Choose an exact ID and one of its `remote_endpoints`. Omit `--wait` to poll once and check `authenticated` before continuing. Device grants only apply to remote tools at `https://modelsell.com`. They are kept separate from your ordinary API key and local stdio MCP. Keep the verification code private.
+
+For paid access, add `--allow-run` to the initial registration, then choose a spending allowance on the website. Retain the preview's `submission_id`. After user approval, use exactly the same inputs with `modelsell device run MODEL_ID --endpoint ENDPOINT -p "Hello" --max-tokens 32 --preview-id PREVIEW_ID --confirm --json`. On interruption, check `modelsell receipt SUBMISSION_ID --json` before considering another submission. Resume an async query with `modelsell device task TASK_ID --endpoint ENDPOINT --json`. Revoke with `modelsell auth revoke --json`.
 
 ### Official API addresses and local network testing
 
@@ -809,8 +909,7 @@ codex plugin marketplace add modelsell/modelsell-cli
 codex plugin add modelsell@modelsell
 ```
 
-The plugin bundles the `modelsell mcp` server, so install the CLI and log in
-first (`modelsell login` or `MODELSELL_API_KEY`). Client policy controls network access and approval prompts. For discovery only, register `modelsell mcp --read-only` separately and avoid loading two servers.
+Install the CLI to use the plugin’s bundled `modelsell mcp` server. In 0.8.0, `modelsell_discover` works without a login. Sign in privately with `modelsell login` or `MODELSELL_API_KEY` to check access or run models. Client policy controls network access and approval prompts. For discovery only, register `modelsell mcp --read-only` separately and avoid loading two servers.
 
 On deployments supporting `agent-v1`, inspect `protocol_scope` and `catalog_only` when choosing an endpoint. With `basis: eligible-group-rates`, estimates report the scenario range in `estimated_range_usd`. Budget filters compare the upper end. Older gateways use public base prices. For clients that cannot run a local process, see [remote MCP availability and browser authorization](https://modelsell.com/docs/apps/modelsell-cli/remote-mcp).
 
@@ -848,7 +947,8 @@ and other agents call the ModelSell models available to the current key.
 | --- | --- |
 | `modelsell_decide` | Predicates, choices and scores. Preview only in read-only mode |
 | `modelsell_logs` | Recent key logs or per-model totals in full mode |
-| `modelsell_list_models` | Search models available to your key (compact, with docs links) |
+| `modelsell_discover` | Read public models, capabilities, schemas, guides, actions and OpenAPI anonymously, including in read-only mode |
+| `modelsell_list_models` | Search and filter models, scoped to your key by default when signed in |
 | `modelsell_describe_model` | Protocol, path, parameters and `docs_url` for a model |
 | `modelsell_run_model` | Run a model with a prompt, native input, uploads, downloads or dry-run |
 | `modelsell_get_task` | Check or resume an async task without resubmitting |

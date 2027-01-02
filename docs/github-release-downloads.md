@@ -1,6 +1,6 @@
 # GitHub Release Downloads
 
-This source tree targets `v0.7.0`. Check the [published releases](https://github.com/modelsell/modelsell-cli/releases) and npm before using these links. Source code is licensed under MIT.
+This source tree targets `v0.8.0`. The pinned download examples below refer to `v0.7.0`. Check the [published releases](https://github.com/modelsell/modelsell-cli/releases) and npm before using these links. Source code is licensed under MIT.
 
 ## Latest URLs
 

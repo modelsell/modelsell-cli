@@ -100,7 +100,7 @@ import AppKit
         let codex = studio.installed.first { $0.target == "codex" }!
         let doctor = try await CLI.run(["doctor","--offline"], profile: "default")
         let mcpReport = doctor["mcp"]
-        precondition(mcpReport["local_handshake"].bool && mcpReport["tool_count"].text == "8" && mcpReport["full_tool_count"].text == "12")
+        precondition(mcpReport["local_handshake"].bool && mcpReport["tool_count"].text == "9" && mcpReport["full_tool_count"].text == "13")
         // The MCP page must work before login and without starting any external Agent.
         if CommandLine.arguments.contains("--click-through") {
             studio.select(.mcp)

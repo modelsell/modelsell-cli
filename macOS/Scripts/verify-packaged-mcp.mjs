@@ -36,7 +36,8 @@ try {
       const env = { ...options.env, MODELSELL_CONFIG_DIR: join(home, 'Different Directory') };
       const replies = execFileSync(helper, registration.args, { ...options, env, input: messages }).trim().split('\n').map(JSON.parse);
       const tools = replies.find(r => r.id === 2).result.tools;
-      assert.equal(tools.length, readOnly ? 8 : 12);
+      assert.equal(tools.length, readOnly ? 9 : 13);
+      assert.ok(tools.some(t => t.name === 'modelsell_discover' && t.annotations.readOnlyHint));
       assert.equal(tools.some(t => t.name === 'modelsell_api_request'), !readOnly);
       const status = JSON.parse(replies.find(r => r.id === 3).result.content[0].text);
       assert.ok(status.authenticated && status.base_url === 'https://bound.example');

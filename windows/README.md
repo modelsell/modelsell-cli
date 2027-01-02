@@ -25,7 +25,7 @@ Windows 10 / 11 x64 桌面工具。应用使用 Go、Wails 和系统 WebView2，
 
 - 用量使用服务端额度单位，Key 限额与账户余额分开。统计覆盖最近一批记录，最多 1,000 条。图表按消费额度计算，净消耗另扣退款。
 - 节点页读取 CLI 的[官方线路列表](../src/api/nodes.json)。每条线路匿名测试三次，显示成功请求的延迟中位数。测速不会自动切换线路。登录后手动切换会先验证密钥，再同步匹配该账户的 Agent 并保留模型。未绑定 Agent 时可直接切回原线路。
-- MCP 支持为 Codex CLI、Claude Code 和 WorkBuddy 安装用户级注册。删除只影响预览中指定的范围。若 Claude Code 在主目录还有其他范围的注册，预览会提示删除后仍会生效的权限。默认只读，共 8 项工具。完整模式共 12 项工具，可读写文件并发起计费请求。仅向可信客户端授予完整权限。手动接入指南中的 `modelsell` 命令需要能够在 PATH 中找到 CLI。
+- MCP 支持为 Codex CLI、Claude Code 和 WorkBuddy 安装用户级注册。删除只影响预览中指定的范围。若 Claude Code 在主目录还有其他范围的注册，预览会提示删除后仍会生效的权限。默认只读，共 9 项工具。可匿名查看公开目录、模型指南和操作说明。完整模式共 13 项工具，可读写文件并发起计费请求。仅向可信客户端授予完整权限。手动接入指南中的 `modelsell` 命令需要能够在 PATH 中找到 CLI。
 - Codex CLI、Claude Code、Gemini CLI、OpenClaw、Qwen Code、Crush、Factory Droid 和 CodeBuddy Code 支持 npm 安装。需要标准安装的 Node.js 及随附的 npm，具体版本由对应软件包校验。安装前可核对命令，安装位置为 `%APPDATA%\npm`。WorkBuddy、OpenCode 和 Kimi CLI 提供官方安装入口。Kimi 只支持已有旧版配置。
 - 安装程序按当前用户安装，不改系统 PATH。升级前先退出应用和仍在使用内置 CLI 的 Agent。移动便携版或卸载前，请先删除指向内置 CLI 的 MCP 注册，撤销或调整引用该路径的凭据助手。卸载会保留登录、Agent 配置和备份。
 

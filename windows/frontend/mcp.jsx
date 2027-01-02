@@ -33,14 +33,14 @@ export function MCP() {
         <div class="card stack">
           <h2 class="row">
             <ShieldCheck />
-            只读模式 <span class="badge">{service?.tool_count ?? 8} 项工具</span>
+            只读模式 <span class="badge">{service?.tool_count ?? 9} 项工具</span>
           </h2>
-          <p>查询模型、参数和 Key 额度，按任务推荐模型并估价。模型调用与决策仅支持预览。</p>
+          <p>查公开指南、模型参数与 Key 额度，按任务推荐模型并估价。模型调用与决策仅支持预览。</p>
         </div>
         <div class="card stack">
           <h2 class="row">
             <Blocks />
-            完整模式 <span class="badge warn">{service?.full_tool_count ?? 12} 项工具</span>
+            完整模式 <span class="badge warn">{service?.full_tool_count ?? 13} 项工具</span>
           </h2>
           <p>增加日志、任务和原生 API 工具。可读写文件、执行模型和决策请求，可能产生费用。</p>
         </div>

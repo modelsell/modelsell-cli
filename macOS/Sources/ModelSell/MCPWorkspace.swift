@@ -145,7 +145,7 @@ private struct MCPIntroduction: View {
             Spacer(minLength: 9)
             feature("person.crop.circle", "账户与额度", "检查登录状态和 API Key 的剩余额度。", "status、get_balance")
             Spacer(minLength: 9)
-            feature("square.stack.3d.up", "模型目录", "搜索可用模型，查看接口和参数。", "list_models、describe_model")
+            feature("square.stack.3d.up", "模型目录", "查公开指南、授权模型和参数。", "discover、list_models、describe_model")
             Spacer(minLength: 9)
             feature("slider.horizontal.3", "模型推荐与估价", "按任务推荐模型，估算调用费用。", "recommend_model、estimate_cost")
             Spacer(minLength: 9)

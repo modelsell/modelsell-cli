@@ -39,19 +39,23 @@ await runCommand('npx', [
   '--outfile=dist/modelsell.cjs'
 ], { stdio: 'inherit' });
 
+const platform = process.platform === 'win32' ? 'win' : process.platform;
 for (const target of targets) {
+  const native = target.output.replace(/\.exe$/, '') === `modelsell-${platform}-${process.arch}`;
   await runCommand('npx', [
     'pkg',
     'dist/modelsell.cjs',
     '--targets',
     target.pkg,
+    // Bytecode generation runs a target-architecture Node process. Ship
+    // the bundled JavaScript for cross builds, without relying on emulation.
+    ...(native ? [] : ['--no-bytecode', '--public']),
     '--output',
     `dist/${target.output}`
   ]);
   // pkg rewrites subprocess arguments. Probe an actual local binary as well
   // as exercising the JSON-RPC handlers in the source test suite.
-  const platform = process.platform === 'win32' ? 'win' : process.platform;
-  if (target.output.replace(/\.exe$/, '') === `modelsell-${platform}-${process.arch}`) {
+  if (native) {
     const home = await mkdtemp(path.join(tmpdir(), 'modelsell-build-'));
     try {
       const binary = path.resolve('dist', target.output);
