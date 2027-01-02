@@ -1,0 +1,1127 @@
+{
+  "components": {
+    "securitySchemes": {
+      "modelKey": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Selected protocols with partial request schemas. Replace MODEL_ID and VOICE_ID and check the exact model guide and authorized catalog. POST requests may incur charges. Verify authorization before submission. Never automatically repeat an uncertain submission.",
+    "title": "ModelSell common model operations",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/v1/audio/speech": {
+      "post": {
+        "operationId": "synthesize_speech",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "input": "Hello",
+                "model": "MODEL_ID",
+                "voice": "VOICE_ID"
+              },
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "properties": {
+                  "input": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "response_format": {
+                    "type": "string"
+                  },
+                  "voice": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "input",
+                  "model"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/octet-stream": {},
+              "audio/*": {}
+            },
+            "description": "Check the response content type before saving audio.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Synthesize speech.",
+        "x-billable": true
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "chat",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "messages": [
+                  {
+                    "content": "Hello",
+                    "role": "user"
+                  }
+                ],
+                "model": "MODEL_ID"
+              },
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "properties": {
+                  "max_completion_tokens": {
+                    "type": "integer"
+                  },
+                  "max_tokens": {
+                    "type": "integer"
+                  },
+                  "messages": {
+                    "minItems": 1,
+                    "type": "array"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "tools": {
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "messages",
+                  "model"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {},
+              "text/event-stream": {}
+            },
+            "description": "Check choices and finish reasons. For streaming, check completion before using the output.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Send chat messages.",
+        "x-billable": true
+      }
+    },
+    "/v1/embeddings": {
+      "post": {
+        "operationId": "embed",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "input": "Hello",
+                "model": "MODEL_ID"
+              },
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "properties": {
+                  "dimensions": {
+                    "type": "integer"
+                  },
+                  "input": {
+                    "type": [
+                      "string",
+                      "array"
+                    ]
+                  },
+                  "model": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "input",
+                  "model"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Match returned vectors to inputs by index.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Generate embeddings.",
+        "x-billable": true
+      }
+    },
+    "/v1/images/generations": {
+      "post": {
+        "operationId": "generate_image",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "model": "MODEL_ID",
+                "prompt": "A paper boat floating on a lake"
+              },
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "properties": {
+                  "model": {
+                    "type": "string"
+                  },
+                  "n": {
+                    "maximum": 128,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "quality": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model",
+                  "prompt"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Use the returned image data. For an asynchronous image task, save its id and use get_image_task.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "poll": {
+                "description": "Only for a returned task ID. Keep the submitting key and back off between checks.",
+                "operationId": "get_image_task",
+                "parameters": {
+                  "id": "$response.body#/id"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Generate images.",
+        "x-billable": true
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "list_authorized_models",
+        "parameters": [
+          {
+            "description": "Request agent_catalog in the authorized model list.",
+            "in": "header",
+            "name": "X-ModelSell-Discovery",
+            "required": true,
+            "schema": {
+              "enum": [
+                "agent-v1"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Match data[].id and agent_catalog[id].endpoints. Check catalog_only entries against the model guide. Availability and final price can change.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List models and protocol hints for the current API key.",
+        "x-billable": false
+      }
+    },
+    "/v1/responses": {
+      "post": {
+        "operationId": "respond",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "input": "Hello",
+                "model": "MODEL_ID"
+              },
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "properties": {
+                  "input": {
+                    "type": [
+                      "string",
+                      "array"
+                    ]
+                  },
+                  "instructions": {
+                    "type": "string"
+                  },
+                  "max_output_tokens": {
+                    "type": "integer"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "stream": {
+                    "type": "boolean"
+                  },
+                  "tools": {
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "input",
+                  "model"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {},
+              "text/event-stream": {}
+            },
+            "description": "Check status, output and any requested tool calls.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Generate a Responses API result.",
+        "x-billable": true
+      }
+    },
+    "/v1/tasks/{id}": {
+      "get": {
+        "operationId": "get_image_task",
+        "parameters": [
+          {
+            "description": "Image task id from the original submission.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Check state and data.images. Poll pending tasks with backoff.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Check an asynchronous image task with the submitting key.",
+        "x-billable": false
+      }
+    },
+    "/v1/video/generations": {
+      "post": {
+        "operationId": "generate_video",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "example": {
+                "model": "MODEL_ID",
+                "prompt": "A paper boat floating on a lake"
+              },
+              "schema": {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "properties": {
+                  "duration": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "images": {
+                    "type": "array"
+                  },
+                  "metadata": {
+                    "type": "object"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "prompt": {
+                    "type": "string"
+                  },
+                  "seconds": {
+                    "type": [
+                      "integer",
+                      "string"
+                    ]
+                  },
+                  "size": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Save task_id and use get_video_task.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "links": {
+              "poll": {
+                "description": "Only for a returned task ID. Keep the submitting key and back off between checks.",
+                "operationId": "get_video_task",
+                "parameters": {
+                  "task_id": "$response.body#/task_id"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Submit a video using the unified video protocol.",
+        "x-billable": true
+      }
+    },
+    "/v1/video/generations/{task_id}": {
+      "get": {
+        "operationId": "get_video_task",
+        "parameters": [
+          {
+            "description": "Gateway task_id from generate_video.",
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "description": "Check the model, request fields and task ID before trying again.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Check private credentials and key status. Never ask for a key in chat.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Stop and verify workspace, key, model and IP permissions.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Verify the origin, protocol path and resource ID.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "2XX": {
+            "content": {
+              "application/json": {}
+            },
+            "description": "Poll until data.status is SUCCESS or FAILURE. Check data.result_url or data.fail_reason.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission.",
+            "headers": {
+              "X-Oneapi-Request-Id": {
+                "description": "Save this request ID for usage lookup.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Check a unified video task with the submitting key.",
+        "x-billable": false
+      }
+    }
+  },
+  "security": [
+    {
+      "modelKey": []
+    }
+  ],
+  "servers": [
+    {
+      "url": "https://api.modelsell.cc"
+    }
+  ]
+}

@@ -103,8 +103,8 @@ function Test-Mcp([string]$Target, [string]$Config, [bool]$ReadOnly) {
     $replies = (Invoke-Helper $server $requests) -split '\r?\n' | ForEach-Object { ConvertFrom-Json $_ }
     $tools = ($replies | Where-Object id -EQ 2).result.tools
     $status = ($replies | Where-Object id -EQ 3).result.content[0].text | ConvertFrom-Json
-    $expected = if ($ReadOnly) { 8 } else { 12 }
-    Assert-Check ($tools.Count -eq $expected -and ($tools.name -contains 'modelsell_api_request') -eq (!$ReadOnly) -and
+    $expected = if ($ReadOnly) { 9 } else { 13 }
+    Assert-Check ($tools.Count -eq $expected -and ($tools.name -contains 'modelsell_discover') -and ($tools.name -contains 'modelsell_api_request') -eq (!$ReadOnly) -and
         !$status.authenticated -and $status.profile -eq 'smoke') "$Target MCP capabilities"
 
     $remove = @('agent',$Target,'--remove','--registration-id',$entry.registration_id)

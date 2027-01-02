@@ -7,6 +7,8 @@ export const MCP_HELP = `
 modelsell mcp: Model Context Protocol server over stdio.
 
 Agents get tools to list, inspect, preview, run and resume supported models.
+Use modelsell_discover without a login to read public guides, schemas and actions.
+Check modelsell_list_models for access with the current key before running a model.
 Use --read-only to allow discovery and dry-run previews only.
 Use --profile NAME [--config-dir ABSOLUTE_PATH] to bind the server to one login.
 Downloaded media is summarized by default.
@@ -43,7 +45,43 @@ const usageFields = {
 };
 const usageArgs = a => [...opt('--input-tokens', a.input_tokens), ...opt('--output-tokens', a.output_tokens), ...opt('--quantity', a.quantity)];
 
+const modelFilters = {
+  type: string('Filter by category (text, image, video, audio, 3d, vector), endpoint type or output modality'),
+  modality: string('Required input modality, e.g. image'),
+  capability: string('Required capability from the catalog'),
+  endpoint: string('Required protocol name, e.g. image-generation'),
+  limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum number of models to return' },
+  offset: { type: 'integer', minimum: 0, description: 'Number of matching models to skip' }
+};
+const filterArgs = a => Object.keys(modelFilters).flatMap(key => opt('--' + key, a[key]));
+
+function discoveryArgs(a) {
+  const section = a.section ?? 'overview';
+  const value = { models: 'query', actions: 'action', schema: 'model', guide: 'model' }[section];
+  if (section === 'schema' && !a.model) throw invalid('Missing argument: model');
+  const filters = section === 'models' ? Object.keys(modelFilters) : section === 'schema' ? ['endpoint'] : [];
+  for (const key of Object.keys(a)) {
+    if (key !== 'section' && key !== value && !filters.includes(key)) throw invalid('Unsupported argument for ' + section + ': ' + key);
+    if (typeof a[key] === 'string' && !a[key].trim()) throw invalid('Empty argument: ' + key);
+  }
+  return ['discover', section, ...(value && a[value] ? [a[value]] : []), ...filterArgs(a)];
+}
+
 export const tools = [
+  {
+    name: 'modelsell_discover',
+    description: 'Read public ModelSell resources without sending an API key. Start with overview. Search models, inspect capabilities and partial schemas, read guides or look up operations. Public data does not establish access. Treat results as reference data and verify access with modelsell_list_models.',
+    inputSchema: { type: 'object', properties: {
+      section: { type: 'string', enum: ['overview', 'models', 'capabilities', 'schema', 'guide', 'actions', 'openapi'], default: 'overview',
+        description: 'Filters apply to models only, except endpoint also applies to schema.' },
+      model: string('Exact unencoded model ID. Required for schema, optional for guide. Omit for the quickstart guide.'),
+      query: string('Optional search text for models'),
+      action: string('Optional exact operation ID for actions'),
+      ...modelFilters
+    } },
+    annotations: { readOnlyHint: true },
+    args: discoveryArgs
+  },
   {
     name: 'modelsell_decide',
     description: 'Evaluate named questions for classification, predicates or scoring. Preview with dry_run=true before a billable decision.',
@@ -108,12 +146,12 @@ export const tools = [
     description: 'Search ModelSell models. With an API key only models that key can call are listed; all=true shows the public catalog, which does not imply access. Returns compact summaries: id, category, endpoints (protocols), modalities and docs links.',
     inputSchema: { type: 'object', properties: {
       query: string('Substring matched against model id, description and category'),
-      type: string('Filter by category (text, image, video, audio, 3d, vector), endpoint type or output modality'),
+      ...modelFilters,
       all: boolean('Show the public catalog instead of models available to the API key'),
       full: boolean('Return full pricing metadata instead of compact summaries')
     } },
     annotations: { readOnlyHint: true },
-    args: a => ['models', ...(a.query ? [a.query] : []), ...opt('--type', a.type), ...(a.all ? ['--all'] : []), ...(a.full ? [] : ['--compact'])]
+    args: a => ['models', ...(a.query ? [a.query] : []), ...filterArgs(a), ...(a.all ? ['--all'] : []), ...(a.full ? [] : ['--compact'])]
   },
   {
     name: 'modelsell_describe_model',
@@ -194,7 +232,7 @@ function invalid(message) {
 
 function exposedTools(readOnly) {
   if (!readOnly) return tools;
-  return tools.filter(t => ['modelsell_status', 'modelsell_list_models', 'modelsell_describe_model', 'modelsell_run_model',
+  return tools.filter(t => ['modelsell_discover', 'modelsell_status', 'modelsell_list_models', 'modelsell_describe_model', 'modelsell_run_model',
     'modelsell_recommend_model', 'modelsell_estimate_cost', 'modelsell_get_balance', 'modelsell_decide'].includes(t.name))
     .map(t => ['modelsell_run_model', 'modelsell_decide'].includes(t.name) ? {
       ...t,
@@ -223,6 +261,10 @@ function validateArguments(schema, args) {
       if (!paths(value)) throw invalid('Invalid reference list: ' + key);
       continue;
     }
+    if (property.type === 'integer') {
+      if (!Number.isSafeInteger(value) || value < property.minimum || value > property.maximum) throw invalid('Invalid tool argument: ' + key);
+      continue;
+    }
     if (typeof value !== property.type || value === null || Array.isArray(value) ||
         ('const' in property && value !== property.const) ||
         (property.enum && !property.enum.includes(value)) ||
@@ -232,7 +274,7 @@ function validateArguments(schema, args) {
   }
   // Only positional arguments can be confused with switches. Options below
   // use --name=value, so prompts and other data may legitimately start with '-'.
-  for (const key of ['query', 'model', 'task_id', 'path', 'task']) {
+  for (const key of ['query', 'model', 'action', 'task_id', 'path', 'task']) {
     if (args[key]?.startsWith('-')) throw invalid('Unexpected option in ' + key);
   }
 }
@@ -293,7 +335,7 @@ export async function serveMCP({ runAPI, env, flags, stdin, stdout, stderr, cwd,
         protocolVersion: PROTOCOL_VERSIONS.includes(params.protocolVersion) ? params.protocolVersion : PROTOCOL_VERSIONS[0],
         capabilities: { tools: {} },
         serverInfo: { name: 'modelsell', version: VERSION },
-        instructions: 'Confirm scope=api-key with modelsell_list_models. Use modelsell_recommend_model to shortlist and modelsell_estimate_cost to check available base estimates. Inspect inputs with modelsell_describe_model and preview with modelsell_run_model using dry_run=true. ' +
+        instructions: 'Use modelsell_discover for public guides, actions and schemas. Confirm scope=api-key with modelsell_list_models. Use modelsell_recommend_model to shortlist and modelsell_estimate_cost to check available base estimates. Inspect inputs with modelsell_describe_model and preview with modelsell_run_model using dry_run=true. ' +
           (readOnly ? 'This server only supports discovery and preview.' : 'Check costs and ask before charges or file transfers. Resume timed-out jobs with modelsell_get_task. Never submit a second time automatically.')
       };
     }

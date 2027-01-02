@@ -1,0 +1,528 @@
+{
+  "actions": [
+    {
+      "id": "list_capabilities",
+      "method": "GET",
+      "base_url": "/",
+      "path": "/agents/capabilities.json",
+      "summary": "Discover supported capabilities.",
+      "next": "Use list_public_models.",
+      "auth": "none",
+      "billable": false
+    },
+    {
+      "id": "list_public_models",
+      "method": "GET",
+      "base_url": "/",
+      "path": "/agents/models.json",
+      "summary": "Browse the public catalog. Filters combine with AND.",
+      "next": "Use next_offset as offset with the same filters or use get_model_schema with an exact ID.",
+      "auth": "none",
+      "billable": false,
+      "parameters": [
+        {
+          "description": "Required capability.",
+          "in": "query",
+          "name": "capability",
+          "required": false,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "description": "Exact protocol identifier.",
+          "in": "query",
+          "name": "endpoint",
+          "required": false,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "description": "Maximum page size. Omit for all matches.",
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "maximum": 100,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Required input modality.",
+          "in": "query",
+          "name": "modality",
+          "required": false,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "description": "Skip this many matches in ID order.",
+          "in": "query",
+          "name": "offset",
+          "required": false,
+          "schema": {
+            "maximum": 2147483647,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        {
+          "description": "Case-insensitive substring of the ID, category or description.",
+          "in": "query",
+          "name": "q",
+          "required": false,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        {
+          "description": "Exact category, output modality or endpoint.",
+          "in": "query",
+          "name": "type",
+          "required": false,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "id": "get_authorization_guide",
+      "method": "GET",
+      "base_url": "/",
+      "path": "/auth.md",
+      "summary": "Read authorization options for this site.",
+      "next": "Have the user choose and confirm access privately.",
+      "auth": "none",
+      "billable": false
+    },
+    {
+      "id": "get_ai_catalog",
+      "method": "GET",
+      "base_url": "/",
+      "path": "/.well-known/ai-catalog.json",
+      "summary": "Discover published agent resources.",
+      "next": "Inspect each entry's type and URL before use.",
+      "auth": "none",
+      "billable": false
+    },
+    {
+      "id": "get_model_schema",
+      "method": "GET",
+      "base_url": "/",
+      "path": "/agents/models/{id}/schema.json",
+      "summary": "Inspect model endpoints and partial request schemas.",
+      "next": "Read get_model_guide and check list_authorized_models before submitting.",
+      "auth": "none",
+      "billable": false,
+      "parameters": [
+        {
+          "description": "Percent-encode the entire exact model ID once, including slashes as %2F.",
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "id": "get_model_guide",
+      "method": "GET",
+      "base_url": "/",
+      "path": "/agents/models/{id}/README.md",
+      "summary": "Read a model guide.",
+      "next": "Verify required inputs, permissions and price.",
+      "auth": "none",
+      "billable": false,
+      "parameters": [
+        {
+          "description": "Percent-encode the entire exact model ID once, including slashes as %2F.",
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "id": "get_openapi",
+      "method": "GET",
+      "base_url": "/",
+      "path": "/openapi/models.json",
+      "summary": "Read the common model API contract.",
+      "next": "Confirm the protocol against get_model_schema.",
+      "auth": "none",
+      "billable": false
+    },
+    {
+      "id": "list_authorized_models",
+      "method": "GET",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/models",
+      "summary": "List models and protocol hints for the current API key.",
+      "next": "Match data[].id and agent_catalog[id].endpoints. Check catalog_only entries against the model guide. Availability and final price can change.",
+      "auth": "bearer",
+      "billable": false,
+      "parameters": [
+        {
+          "description": "Request agent_catalog in the authorized model list.",
+          "in": "header",
+          "name": "X-ModelSell-Discovery",
+          "required": true,
+          "schema": {
+            "enum": [
+              "agent-v1"
+            ],
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "id": "chat",
+      "method": "POST",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/chat/completions",
+      "summary": "Send chat messages.",
+      "next": "Check choices and finish reasons. For streaming, check completion before using the output.",
+      "auth": "bearer",
+      "billable": true,
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "max_completion_tokens": {
+            "type": "integer"
+          },
+          "max_tokens": {
+            "type": "integer"
+          },
+          "messages": {
+            "minItems": 1,
+            "type": "array"
+          },
+          "model": {
+            "type": "string"
+          },
+          "stream": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "messages",
+          "model"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "messages": [
+          {
+            "content": "Hello",
+            "role": "user"
+          }
+        ],
+        "model": "MODEL_ID"
+      }
+    },
+    {
+      "id": "respond",
+      "method": "POST",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/responses",
+      "summary": "Generate a Responses API result.",
+      "next": "Check status, output and any requested tool calls.",
+      "auth": "bearer",
+      "billable": true,
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "input": {
+            "type": [
+              "string",
+              "array"
+            ]
+          },
+          "instructions": {
+            "type": "string"
+          },
+          "max_output_tokens": {
+            "type": "integer"
+          },
+          "model": {
+            "type": "string"
+          },
+          "stream": {
+            "type": "boolean"
+          },
+          "tools": {
+            "type": "array"
+          }
+        },
+        "required": [
+          "input",
+          "model"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "input": "Hello",
+        "model": "MODEL_ID"
+      }
+    },
+    {
+      "id": "generate_image",
+      "method": "POST",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/images/generations",
+      "summary": "Generate images.",
+      "next": "Use the returned image data. For an asynchronous image task, save its id and use get_image_task.",
+      "auth": "bearer",
+      "billable": true,
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "n": {
+            "maximum": 128,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "size": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "prompt"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "model": "MODEL_ID",
+        "prompt": "A paper boat floating on a lake"
+      },
+      "links": {
+        "poll": {
+          "description": "Only for a returned task ID. Keep the submitting key and back off between checks.",
+          "operationId": "get_image_task",
+          "parameters": {
+            "id": "$response.body#/id"
+          }
+        }
+      }
+    },
+    {
+      "id": "get_image_task",
+      "method": "GET",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/tasks/{id}",
+      "summary": "Check an asynchronous image task with the submitting key.",
+      "next": "Check state and data.images. Poll pending tasks with backoff.",
+      "auth": "bearer",
+      "billable": false,
+      "parameters": [
+        {
+          "description": "Image task id from the original submission.",
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "id": "generate_video",
+      "method": "POST",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/video/generations",
+      "summary": "Submit a video using the unified video protocol.",
+      "next": "Save task_id and use get_video_task.",
+      "auth": "bearer",
+      "billable": true,
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "duration": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "images": {
+            "type": "array"
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt": {
+            "type": "string"
+          },
+          "seconds": {
+            "type": [
+              "integer",
+              "string"
+            ]
+          },
+          "size": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "model"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "model": "MODEL_ID",
+        "prompt": "A paper boat floating on a lake"
+      },
+      "links": {
+        "poll": {
+          "description": "Only for a returned task ID. Keep the submitting key and back off between checks.",
+          "operationId": "get_video_task",
+          "parameters": {
+            "task_id": "$response.body#/task_id"
+          }
+        }
+      }
+    },
+    {
+      "id": "get_video_task",
+      "method": "GET",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/video/generations/{task_id}",
+      "summary": "Check a unified video task with the submitting key.",
+      "next": "Poll until data.status is SUCCESS or FAILURE. Check data.result_url or data.fail_reason.",
+      "auth": "bearer",
+      "billable": false,
+      "parameters": [
+        {
+          "description": "Gateway task_id from generate_video.",
+          "in": "path",
+          "name": "task_id",
+          "required": true,
+          "schema": {
+            "minLength": 1,
+            "type": "string"
+          }
+        }
+      ]
+    },
+    {
+      "id": "embed",
+      "method": "POST",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/embeddings",
+      "summary": "Generate embeddings.",
+      "next": "Match returned vectors to inputs by index.",
+      "auth": "bearer",
+      "billable": true,
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "dimensions": {
+            "type": "integer"
+          },
+          "input": {
+            "type": [
+              "string",
+              "array"
+            ]
+          },
+          "model": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "model"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "input": "Hello",
+        "model": "MODEL_ID"
+      }
+    },
+    {
+      "id": "synthesize_speech",
+      "method": "POST",
+      "base_url": "https://api.modelsell.cc",
+      "path": "/v1/audio/speech",
+      "summary": "Synthesize speech.",
+      "next": "Check the response content type before saving audio.",
+      "auth": "bearer",
+      "billable": true,
+      "request_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "input": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "response_format": {
+            "type": "string"
+          },
+          "voice": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "input",
+          "model"
+        ],
+        "type": "object"
+      },
+      "example": {
+        "input": "Hello",
+        "model": "MODEL_ID",
+        "voice": "VOICE_ID"
+      }
+    }
+  ],
+  "api_origin": "https://api.modelsell.cc",
+  "before_submit": "Use a permitted model and protocol. Confirm costs, payment authorization and file transfers before execution. Replace MODEL_ID and VOICE_ID in examples.",
+  "errors": {
+    "400": "Check the model, request fields and task ID before trying again.",
+    "401": "Check private credentials and key status. Never ask for a key in chat.",
+    "403": "Stop and verify workspace, key, model and IP permissions.",
+    "404": "Verify the origin, protocol path and resource ID.",
+    "429": "Back off and respect Retry-After when present. Check task status before resubmitting.",
+    "5XX": "Retry reads with backoff. If submission is uncertain, check existing tasks and usage before any new submission."
+  },
+  "on_timeout": "Do not automatically repeat a billable request. Check the original task and usage first.",
+  "scope": "Selected public discovery and model operations. Resolve anonymous paths on this website without credentials. Bearer paths use api_origin only after verifying it matches the key's origin.",
+  "version": "1"
+}

@@ -2,8 +2,12 @@ import { Client } from './client.js';
 import { isOfficialNode } from './config.js';
 
 // The model API host does not serve the website's public catalog.
+export function publicSite(baseUrl) {
+  return isOfficialNode(baseUrl) ? 'https://modelsell.cc' : baseUrl;
+}
+
 export function publicPricing({ baseUrl, fetch, timeout, signal }) {
-  const origin = isOfficialNode(baseUrl) ? 'https://modelsell.cc' : baseUrl;
+  const origin = publicSite(baseUrl);
   const client = new Client({ baseUrl: origin }, { fetch, timeout, signal });
   return client.request('/api/pricing', { auth: false });
 }

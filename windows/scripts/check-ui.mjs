@@ -121,8 +121,8 @@ await page.addInitScript(
           };
         case 'scan':
           return {
-            version: '0.7.1',
-            mcp: { local_handshake: true, tool_count: 8, full_tool_count: 12 },
+            version: '0.8.0',
+            mcp: { local_handshake: true, tool_count: 9, full_tool_count: 13 },
             clients: options.map((c, i) => ({
               ...c,
               config_files: [],

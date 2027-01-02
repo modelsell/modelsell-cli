@@ -6,6 +6,9 @@ import { loadSettings, saveJSON, readJSON, manageProfiles, profileContext, profi
 import { testNodes, switchNode } from './api/network.js';
 import { parseArgs, buildInput, encodeBody, readStdin, safeObject } from './api/input.js';
 import { catalog, summarizeModel } from './api/catalog.js';
+import { deviceCommand, DEVICE_HELP } from './api/device.js';
+import { filterModels, validateFilters } from './api/model-filter.js';
+import { discover, discoveryText, DISCOVERY_HELP, validateDiscovery } from './api/discovery.js';
 import { serveMCP, MCP_HELP } from './api/mcp.js';
 import { protocols, resolveProtocol, prepareRequest } from './api/protocols.js';
 import { completedSunoResults } from './api/suno.js';
@@ -22,9 +25,16 @@ import { upgradeCheck, doctor, detectAgents, detectedSetup, detectionText, docto
 import { undoChange } from './api/changes.js';
 import { agentSkill } from './api/skill.js';
 
-export const API_COMMANDS = new Set(['upgrade', 'network', 'doctor', 'undo', 'profile', 'decide', 'logs', 'recommend', 'estimate', 'quota', 'agent', 'login', 'logout', 'status', 'models', 'schema', 'endpoints', 'run', 'request', 'show', 'wait', 'history', 'usage', 'price', 'download', 'upload', 'init', 'aliases', 'skill', 'realtime', 'mcp', 'auth']);
+export const API_COMMANDS = new Set(['device', 'budget', 'receipt', 'sandbox', 'discover', 'upgrade', 'network', 'doctor', 'undo', 'profile', 'decide', 'logs', 'recommend', 'estimate', 'quota', 'agent', 'login', 'logout', 'status', 'models', 'schema', 'endpoints', 'run', 'request', 'show', 'wait', 'history', 'usage', 'price', 'download', 'upload', 'init', 'aliases', 'skill', 'realtime', 'mcp', 'auth']);
 export const API_HELP = `
 Model invocation / 模型调用:
+  modelsell auth register --agent         Request a scoped device grant. See auth --help
+  modelsell auth login --device           Claim an approved grant, separate from API keys
+  modelsell auth permissions | revoke     Check or revoke a device grant
+  modelsell device models                 Scoped discovery, previews and tasks. See device --help
+  modelsell budget | receipt REQUEST_ID   Device allowance or request status and charges
+  modelsell sandbox [MODEL_ID]            Simulate a request locally, without credentials
+  modelsell discover [section] [value]     Public guides, schemas and actions. See discover --help
   modelsell upgrade --check                Check npm for updates without changing this installation
   modelsell network list | test [--json]   List official nodes or measure anonymous GET latency
   modelsell network use --profile NAME --base-url URL --yes [--from-url URL]
@@ -67,6 +77,7 @@ Model invocation / 模型调用:
   modelsell auth token                    Print the saved key (agent credential helper)
 
 Selection options:
+  Filter models with --type TYPE --modality INPUT --capability NAME --endpoint TYPE --limit 1..100 --offset N
   Tasks: ${taskTypes.join(', ')}
   --priority fit|cost|featured --modality text|image|audio|video --endpoint TYPE
   --input-tokens N --output-tokens N --quantity N --limit N --budget-usd N
@@ -139,9 +150,11 @@ export async function runAPI(argv, env = process.env, io = {}) {
   process.once('SIGINT', cancel);
   try {
     let command = argv[0];
+    const device = ['device', 'budget', 'receipt', 'sandbox', 'auth'].includes(command);
     const parsed = parseArgs(argv.slice(1), {
       network: command === 'network', agent: command === 'agent', login: command === 'login',
-      helper: command === 'mcp' || command === 'auth'
+      device, helper: command === 'mcp' || command === 'auth',
+      modelFilter: command === 'models' || command === 'discover'
     });
     flags = parsed.flags;
     let [arg, ...rest] = parsed.positional;
@@ -151,13 +164,29 @@ export async function runAPI(argv, env = process.env, io = {}) {
       if (unsupported) throw new Error('Unsupported option for ' + command + ': --' + unsupported);
     };
     if (flags.help && command !== 'agent' && command !== 'mcp' && (!['run', 'schema'].includes(command) || !arg)) {
-      flags.json ? emit({ help: API_HELP }) : write(API_HELP);
+      const help = command === 'discover' ? DISCOVERY_HELP : device ? DEVICE_HELP : API_HELP;
+      flags.json ? emit({ help }) : write(help);
       return 0;
     }
     if (flags.profile != null) flags.profile = profileName(flags.profile);
     if (flags['config-dir'] !== undefined) {
       if (!flags.profile || !path.isAbsolute(flags['config-dir'])) throw new Error('Use an absolute --config-dir with --profile.');
       env = { ...env, MODELSELL_CONFIG_DIR: flags['config-dir'] };
+    }
+    if (device && !(command === 'auth' && arg === 'token')) {
+      output(await deviceCommand(command, parsed.positional, flags, only, env, { ...io, signal: cancellation.signal, progress }));
+      return 0;
+    }
+    if (command === 'discover') {
+      const section = arg ?? 'overview';
+      const filters = section === 'models' ? ['type', 'modality', 'capability', 'endpoint', 'limit', 'offset'] : section === 'schema' ? ['endpoint'] : [];
+      only('base-url', 'profile', 'timeout', ...filters);
+      validateDiscovery(section, rest, flags);
+      settings = await loadSettings(env, flags, cwd, { project: false });
+      const result = await discover(settings.baseUrl, section, rest[0], flags, { fetch: io.fetch, signal: cancellation.signal });
+      if (flags.json) emit(result);
+      else write(discoveryText(result) + '\n');
+      return 0;
     }
     if (command === 'network') {
       if (rest.length || !['list', 'test', 'use'].includes(arg)) throw new Error('Use modelsell network list | test | use.');
@@ -196,8 +225,9 @@ export async function runAPI(argv, env = process.env, io = {}) {
       if (rest.length > 1) throw new Error('Supply just one profile name.');
       if (arg !== 'add') {
         only();
-        const info = await manageProfiles(arg, rest[0], env);
-        output(info, info.profiles?.map(p => (p.profile === info.effective ? '* ' : '  ') + p.profile + '\t' + (p.base_url || '(no saved login)')).join('\n'));
+        const info = await manageProfiles(arg, rest[0], env, io.now);
+        output(info, info.profiles?.map(p => (p.profile === info.effective ? '* ' : '  ') + p.profile + '\t' +
+          (p.base_url || '(no saved API key)') + '\tdevice ' + p.device_status).join('\n'));
         return 0;
       }
       only('key-stdin', 'base-url', 'timeout');
@@ -217,7 +247,9 @@ export async function runAPI(argv, env = process.env, io = {}) {
     if (flags.model !== undefined && !['logs','usage','doctor'].includes(command)) throw new Error('Pass the model ID as a positional argument.');
     if (flags.offline && command !== 'doctor' || flags.installed && command !== 'agent') throw new Error('Use --offline with doctor or --installed with agent.');
     if (flags['dry-run'] && !['agent','run','decide','request','upload','realtime'].includes(command)) throw new Error('This command does not support --dry-run.');
-    if (!['recommend', 'estimate'].includes(command) && ['priority', 'modality', 'budget-usd', 'input-tokens', 'output-tokens', 'quantity'].some(key => flags[key] !== undefined)) {
+    if (command === 'models') validateFilters(flags);
+    if (!['recommend', 'estimate'].includes(command) && ['priority', 'modality', 'budget-usd', 'input-tokens', 'output-tokens', 'quantity']
+      .some(key => flags[key] !== undefined && !(command === 'models' && key === 'modality'))) {
       throw new Error('Selection and budget flags do not limit submissions. Use recommend or estimate first.');
     }
     if (command === 'agent') {
@@ -270,7 +302,8 @@ export async function runAPI(argv, env = process.env, io = {}) {
 
     if (command === 'auth') {
       // Credential helper for agents (Codex model_providers.<id>.auth); prints only the key.
-      if (arg !== 'token') throw new Error('Use modelsell auth token [--base-url URL].');
+      only('base-url', 'profile', 'config-dir');
+      if (arg !== 'token' || rest.length) throw new Error('Use modelsell auth token [--base-url URL].');
       if (!settings.apiKey) throw new Error('No API key for this API origin. Run modelsell login or modelsell configure.');
       write(settings.apiKey + '\n'); return 0;
     }
@@ -389,9 +422,8 @@ export async function runAPI(argv, env = process.env, io = {}) {
       const data = await catalog(client, { all: flags.all || ['price', 'endpoints'].includes(command) || flags.help });
       if (data.warning) progress(data.warning);
       if (command === 'models') {
-        const query = (arg || '').toLowerCase();
-        const models = data.models.filter(m => (!query || [m.id, m.description, m.category].some(v => String(v || '').toLowerCase().includes(query))) && (!flags.type || m.category === flags.type || m.supported_endpoint_types?.includes(flags.type) || m.output_modalities?.includes(flags.type)));
-        output({ scope: data.scope, models: flags.compact ? models.map(summarizeModel) : models }, models.map(m => `${m.id}\t${m.category || ''}\t${(m.supported_endpoint_types || []).join(',')}`).join('\n')); return 0;
+        const { models, total } = filterModels(data.models, arg, flags);
+        output({ scope: data.scope, ...(flags.limit || flags.offset ? { total } : {}), ...(flags.offset ? { offset: Number(flags.offset) } : {}), models: flags.compact ? models.map(summarizeModel) : models }, models.map(m => `${m.id}\t${m.category || ''}\t${(m.supported_endpoint_types || []).join(',')}`).join('\n')); return 0;
       }
       if (command === 'endpoints') { output({ protocol_adapters: protocols, live_endpoints: data.endpoints }); return 0; }
       const token = arg || settings.project.defaultModel;

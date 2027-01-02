@@ -1,6 +1,6 @@
 # ModelSell CLI 模型调用指南
 
-本文适用于 0.7.1。请将 `MODEL_ID`、`TASK_ID`、`REQUEST_ID` 等占位符替换为实际值。
+本文适用于 0.8.0。请将 `MODEL_ID`、`TASK_ID`、`REQUEST_ID` 等占位符替换为实际值。
 调用模型时，`run` 和 `decide` 省略 `--dry-run` 会提交请求，可能产生费用。预览可以读取目录、授权信息和指定的 JSON 输入文件，返回 `submit: false` 时不会提交生成或决策。
 
 `modelsell agent` 显示接入计划，指定 `--install` 才会注册客户端工具。单独运行 `modelsell`、`modelsell configure` 或 `modelsell config` 会进入模型供应商配置流程。
@@ -28,10 +28,58 @@ modelsell --version
 ```
 
 也可直接运行 `node bin/modelsell.js`，或使用 `npm run build` 生成的独立程序。
-生成独立程序后，运行 `npm run package:release` 可在 `dist/` 中生成发布包。打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.7.1.tgz` 安装。
+生成独立程序后，运行 `npm run package:release` 可在 `dist/` 中生成发布包。打包文件可以通过 `npm install -g ./dist/modelsell-cli-0.8.0.tgz` 安装。
 发布文件同时提供 `SHA256SUMS`，可用于核对下载完整性。
 
-### 从一句话开始
+## 匿名发现
+
+`modelsell discover` 的所有子命令都只读公开资料，不发送 API Key，也不会登录、授予权限或提交模型任务。已登录时同样如此。追加 `--json` 可让 Agent 读取结构化结果。用 `modelsell --version` 确认版本为 0.8.0 或更高。
+
+| 命令 | 用途 |
+| --- | --- |
+| `modelsell discover` 或 `modelsell discover overview` | 查看站点概览与可用入口 |
+| `modelsell discover capabilities` | 查看分类、输入输出模态与能力，选择筛选值 |
+| `modelsell discover models [关键词]` | 搜索公开模型，默认最多返回 20 条 |
+| `modelsell discover schema MODEL_ID [--endpoint TYPE]` | 查看指定模型的公开协议与已知请求字段 |
+| `modelsell discover guide [MODEL_ID]` | 省略 ID 时读取入门指南，提供 ID 时读取该模型的说明 |
+| `modelsell discover actions [操作ID]` | 浏览操作目录，或用 `generate_image` 等 ID 查看单个操作的鉴权、计费提示与后续步骤 |
+| `modelsell discover openapi` | 读取常用模型 API 的 OpenAPI 文档 |
+
+先查接受文字输入的图片模型，再用返回的完整 ID 替换 `MODEL_ID`。ID 中的 `/` 原样传入，不要预先写成 `%2F`。方括号表示可选参数。
+
+```sh
+modelsell discover models --type image --modality text --endpoint image-generation --limit 5 --json
+modelsell discover schema MODEL_ID --endpoint image-generation --json
+modelsell discover guide MODEL_ID
+modelsell discover actions generate_image --json
+```
+
+多个条件取交集。`--type` 匹配类别、输出模态或协议，`--modality` 指定输入模态，`--capability` 指定目录中的能力，`--endpoint` 指定协议。`--limit` 可设为 1 到 100，`--offset` 从 0 开始。使用 `has_more` 判断公开列表是否还有下一页，下一页的偏移量为当前 `offset` 加实际返回条数。声明 `model_search` 的站点按条件返回单页数据，旧站在本地分页。`modelsell models` 支持相同筛选，原来的登录范围和 `--all` 规则保持不变。
+
+**核对资料来源。** CLI 优先读取站点的 Agent 发现接口。旧站可从 `/api/pricing` 获取模型元数据。若官方站尚未提供操作目录或 OpenAPI，CLI 会明确标注随包参考副本。第三方站点不会套用官方副本。检查 `source`。未列出的参数仍需查阅模型文档，价格缺失时不能按免费处理。`scope: "public"` 只表示公开可见，无法确认当前 Key 能否调用。
+
+**验证授权并预览。** 确认 API 地址和账号后，按需在自己的终端执行 `modelsell login`。从下列第一条命令返回的 `scope: "api-key"` 列表中选择完整 ID，并确认所需协议可用。
+
+```sh
+modelsell models --type image --endpoint image-generation --compact --json
+modelsell schema MODEL_ID --endpoint image-generation --json
+modelsell run MODEL_ID --endpoint image-generation -p "水彩小屋" --dry-run --json
+```
+
+核对方法、路径和请求体。`submit: false` 表示没有提交生成请求。实际费用和上游是否能完成任务需要在另行授权后验证。
+
+## 设备授权
+
+`modelsell sandbox [MODEL_ID] --endpoint ENDPOINT -p "示例" --json` 在本地展示模拟请求。它不会读取 Key、调用服务端或验证真实模型与价格。授权功能以 `modelsell auth --help` 和官网实际开放情况为准。
+
+1. `modelsell auth register --agent --name "My Agent" --json` 发起只读申请。要申请付费权限，在注册时加 `--allow-run`。申请不会创建可扣费的用户账户。用户在自己的浏览器打开 `https://modelsell.com/activate`，登录或注册后输入终端上的验证码，核对客户端、工作区、权限、时效和总额度。
+2. `modelsell auth login --device --json` 在轮询间隔内返回 `pending_claim`，到达间隔后检查一次。加 `--wait` 可自动等待。没有待处理申请时该命令会发起一次只读申请。检查 `authenticated`、`scope` 和 `expires_at`。需要实时确认时用 `modelsell auth permissions --json`，余额用 `modelsell budget --json`。这里只展示本次授权的额度。
+3. `modelsell device models [关键词] --limit 5 --offset 0 --json` 列出授权范围。用 `modelsell device describe MODEL_ID --json` 查看 `remote_endpoints`。远程工具仅接受明确支持的文字提示词协议，文件和原生请求仍需普通 API Key。用 `modelsell device estimate MODEL_ID --quantity 1 --json` 估价。按 Token 计费时提供 `--input-tokens` 和 `--output-tokens`。未知价格不能推断为免费。
+4. `modelsell device preview MODEL_ID --endpoint ENDPOINT -p "Hello" --json` 检查提交参数。文字、图片和视频可视协议加 `--max-tokens`、`--size` 或 `--duration`。若已获付费授权，请保存 `submission_id` 和单次 `preview_id`。明确获得用户确认后，才将 `preview` 改为 `run` 并增加 `--preview-id PREVIEW_ID --confirm`，原参数保持不变。
+5. 若提交中断，用 `modelsell receipt SUBMISSION_ID --json` 查询提交状态。已获请求编号也可用 `modelsell receipt REQUEST_ID --json`。异步结果用 `modelsell device task TASK_ID --endpoint ENDPOINT --json` 查询。没有确认结果时不要自动重试。普通 Key 的近期记录通过 `modelsell logs --request-id REQUEST_ID --json` 查询。
+6. `modelsell auth revoke --json` 撤销已领取的令牌。尚未领取时，只清除本机的待确认申请。已在网站批准但未成功领取的授权，请到控制台核对并撤销。一次流程中始终选择相同的 `--profile NAME`。每个配置独立保存一份设备授权，令牌只发往 `https://modelsell.com` 的 MCP 及撤销端点。普通 `modelsell login`、`logout`、`auth token` 和本地 MCP 继续使用自己的 API Key。
+
+## 从一句话开始
 
 > 请阅读 https://modelsell.com/agent.md ，给当前 Agent 接入 ModelSell，保留主模型，引导我私下登录，按任务挑选授权模型，先预览请求。
 
@@ -402,6 +450,8 @@ modelsell run suno_stem_all --continue-clip-id CLIP_ID --dry-run --json
 Mac 应用使用独立构建支持的 `--install --bundled`，将当前 CLI 的绝对路径写入 Codex CLI、Claude Code 或 WorkBuddy 的用户配置。应用默认选择只读模式，安装或删除均不会修改 Agent 的主模型。安装状态由配置文件确定，重启 Agent 后可在工具列表中检查连接。
 
 `modelsell agent detect --target codex --json` 中的 `registration` 会返回作用域、模式和是否可删除。先用 `modelsell agent codex --remove --dry-run --json` 核对目标。若 `removable` 为真，可将返回的 `registration_id` 传给 `modelsell agent codex --remove --registration-id ID`。该 ID 限定了配置位置、作用域及条目内容。与预览不一致时会停止删除。项目共享配置与无法安全辨认的条目请在客户端自行管理。
+
+只读服务提供 `modelsell_discover`。例如参数 `{"section":"models","type":"image","modality":"text","limit":5}` 用于匿名查找图片模型，`{"section":"schema","model":"MODEL_ID"}` 用于查看公开协议。需要核对当前 Key 时，用 `modelsell_list_models` 检查 `scope: "api-key"`，再用 `modelsell_describe_model` 查看授权模型。
 
 只读服务开放状态、模型发现、参数、推荐、估价和 Key 额度查询。`modelsell_run_model` 和 `modelsell_decide` 只接受 `dry_run: true` 的预览。日志、任务查询、历史和原生请求工具不对只读服务开放。以下是 `modelsell_decide` 的工具参数示例。
 

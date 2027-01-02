@@ -27,7 +27,7 @@ struct StudioFailure: LocalizedError {
 }
 
 enum CLI {
-    static let version = "0.7.1"
+    static let version = "0.8.0"
     static var configurationDirectory: String {
         let env = ProcessInfo.processInfo.environment
         if let root = env["MODELSELL_CONFIG_DIR"], !root.isEmpty { return URL(fileURLWithPath: root).standardized.path }

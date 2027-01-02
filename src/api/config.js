@@ -4,7 +4,8 @@ import os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import nodes from './nodes.cjs';
-import { withCredentialLock } from './file-transaction.js';
+import { withCredentialLock, withFileLock } from './file-transaction.js';
+import { deviceProfileStatus } from './device-auth.js';
 
 export const OFFICIAL_NODES = Object.freeze(nodes.map(node => Object.freeze({ ...node })));
 export const DEFAULT_BASE_URL = OFFICIAL_NODES.find(node => node.is_default).url;
@@ -76,7 +77,7 @@ export async function profileContext(env, name) {
   return { profile, pinned, dir, rootDir };
 }
 
-export async function manageProfiles(action = 'list', name, env) {
+export async function manageProfiles(action = 'list', name, env, now = Date.now) {
   const rootDir = configDir(env);
   const current = path.join(rootDir, 'active-profile.json');
   const active = profileName((await readJSON(current, {})).profile ?? 'default');
@@ -84,7 +85,8 @@ export async function manageProfiles(action = 'list', name, env) {
   async function describe(name) {
     const { dir, profile } = await profileContext(env, name);
     const { apiKey, baseUrl } = await readJSON(path.join(dir, 'credentials.json'), {});
-    return { profile, configured: Boolean(apiKey), base_url: baseUrl ? normalizeBase(baseUrl) : null };
+    return { profile, configured: Boolean(apiKey), base_url: baseUrl ? normalizeBase(baseUrl) : null,
+      device_status: await deviceProfileStatus(dir, now) };
   }
   if (action === 'current' && !name) return { active, effective, ...await describe(effective) };
   if (action === 'list' && !name) {
@@ -99,17 +101,22 @@ export async function manageProfiles(action = 'list', name, env) {
       if (!entry.isDirectory() || entry.name === 'default') continue;
       try { if (profileName(entry.name) !== entry.name) continue; } catch { continue; }
       const item = await describe(entry.name);
-      if (item.configured || [active, effective].includes(entry.name)) profiles.push(item);
+      if (item.configured || item.device_status !== 'none' || [active, effective].includes(entry.name)) profiles.push(item);
     }
     return { active, effective, profiles };
   }
   if (!name || !['use', 'remove'].includes(action)) throw new Error('Use profile list | current | add NAME | use NAME | remove NAME.');
   const { profile, dir } = await profileContext(env, name);
-  if (profile === 'default' && action === 'remove') throw new Error('Use modelsell logout --profile default to clear the default login.');
   const file = path.join(dir, 'credentials.json');
   const update = async () => {
     const info = await describe(profile);
-    if (!info.configured && profile !== 'default') throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
+    if (action === 'remove' && info.device_status !== 'none') {
+      throw new Error('Clear the device authorization first with modelsell auth revoke --profile ' + profile + '.');
+    }
+    if (profile === 'default' && action === 'remove') throw new Error('Use modelsell logout --profile default to clear the default login.');
+    if (!info.configured && profile !== 'default' && !['saved', 'pending_claim'].includes(info.device_status)) {
+      throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
+    }
     if (action === 'use') {
       await saveJSON(current, { profile });
       return { ...info, active: profile, effective: env.MODELSELL_PROFILE ? effective : profile };
@@ -122,8 +129,9 @@ export async function manageProfiles(action = 'list', name, env) {
   // A profile cannot be selected and deleted concurrently. The default
   // profile is always selectable and its directory may not exist yet.
   if (profile === 'default') return update();
-  if (!(await describe(profile)).configured) throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
-  return withCredentialLock(file, update);
+  const info = await describe(profile);
+  if (!info.configured && info.device_status === 'none') throw new Error('No saved login for this profile. Use modelsell login --profile NAME.');
+  return withCredentialLock(file, () => withFileLock(path.join(dir, 'device.json.lock'), update));
 }
 
 export async function loadSettings(env, flags, cwd, { project: useProject = true } = {}) {
