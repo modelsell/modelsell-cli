@@ -40,7 +40,18 @@ async function post(io, route, data, token) {
       body: form ? data.toString() : JSON.stringify(data), signal: controller.signal
     });
     if (response.ok && form) {
-      await response.body?.cancel();
+      // ModelSell's revoke endpoint returns an empty 200. A proxy login
+      // page, a JSON error or an accepted-but-pending response is not proof.
+      const unconfirmed = new APIError('Device revocation unconfirmed. Local credentials were retained.', {
+        code: 'revocation_unconfirmed'
+      });
+      if (response.status !== 200) {
+        await response.body?.cancel();
+        throw unconfirmed;
+      }
+      for await (const chunk of response.body ?? []) {
+        if (chunk.byteLength) throw unconfirmed;
+      }
       return {};
     }
     if (!response.ok && !(route === auth + '/device/token' && response.status === 400)) {

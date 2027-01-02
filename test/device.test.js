@@ -100,6 +100,16 @@ test('read-only authorization is resumable, honors polling backoff and never exp
   actions.push(new Response('secret-authorization', { status: 503 }));
   assert.equal((await run('auth', 'revoke')).error.status, 503);
   assert.equal(await readFile(file, 'utf8'), stored);
+  for (const response of [
+    Response.json({ error: 'secret-authorization' }),
+    new Response('<html>Sign in</html>'),
+    new Response(null, { status: 202 })
+  ]) {
+    actions.push(response);
+    const failure = await run('auth', 'revoke');
+    assert.equal(failure.error?.code, 'revocation_unconfirmed');
+    assert.equal(await readFile(file, 'utf8'), stored);
+  }
   actions.push(new Response(null));
   assert.equal((await run('auth', 'revoke')).status, 'revoked');
   assert.equal(calls.at(-1).url, origin + '/api/integrations/mcp/revoke');
@@ -187,7 +197,7 @@ test('verification origin, profile and RPC responses remain isolated, offline sa
 
 test('device follow-ups pin the resolved profile even after switching accounts', async t => {
   const { run, env, actions, calls, file, login } = await fixture(t);
-  await login();
+  await login(paid);
   const original = await readFile(file, 'utf8');
   env.MODELSELL_PROFILE = 'Default';
   actions.push(start);
@@ -214,7 +224,9 @@ test('device follow-ups pin the resolved profile even after switching accounts',
   assert.equal(selected.next, next);
   assert.equal((await run('profile', 'use', 'default')).active, 'default');
   actions.push({ ...grant, client_id: 'ms_device_robot' });
-  assert.equal((await resume(selected.next)).status, 'authorized');
+  const authorized = await resume(selected.next);
+  assert.equal(authorized.status, 'authorized');
+  assert.equal(authorized.scope, 'models.read');
   assert.ok((await run('auth', 'register', '--agent', '--profile', 'robot_1')).error.message.includes(discard));
   actions.push(new Response(null));
   assert.equal((await resume(discard)).status, 'revoked');
