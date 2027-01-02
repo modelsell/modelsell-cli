@@ -92,6 +92,8 @@ modelsell device estimate MODEL_ID --input-tokens 100 --output-tokens 32 --json
 modelsell device preview MODEL_ID --endpoint ENDPOINT -p "Hello" --max-tokens 32 --json
 ```
 
+使用多个配置时，每一步都带上同一个配置名，例如 `--profile robot`。等待确认时，`next` 给出的登录命令会保留该配置名。撤销时也要指定配置，例如 `modelsell auth revoke --profile robot`。
+
 设备授权默认只读。用完整 ID 和 `remote_endpoints` 中的值替换占位符。登录省略 `--wait` 时只检查一次，`pending_claim` 表示仍待用户确认。授权只用于 `https://modelsell.com` 的远程工具，与普通 API Key 登录及本地 stdio MCP 相互独立。不要公开验证码或读取凭据文件。
 
 如需付费，在首次注册时加 `--allow-run`，由用户在官网勾选并设置额度。预览后保留 `submission_id`。取得用户确认后，按原参数执行 `modelsell device run MODEL_ID --endpoint ENDPOINT -p "Hello" --max-tokens 32 --preview-id PREVIEW_ID --confirm --json`。超时或中断先用 `modelsell receipt SUBMISSION_ID --json` 核对，避免重复提交。用 `modelsell device task TASK_ID --endpoint ENDPOINT --json` 查询异步任务。结束时用 `modelsell auth revoke --json` 撤销。详见[设备授权指南](docs/model-api.md#设备授权)。
@@ -575,6 +577,8 @@ modelsell device describe MODEL_ID --json
 modelsell device estimate MODEL_ID --input-tokens 100 --output-tokens 32 --json
 modelsell device preview MODEL_ID --endpoint ENDPOINT -p "Hello" --max-tokens 32 --json
 ```
+
+With multiple profiles, use the same flag at every step, for example `--profile robot`. While approval is pending, the login command in `next` keeps that profile selected. Specify it when revoking access too, for example `modelsell auth revoke --profile robot`.
 
 Access defaults to read-only. Choose an exact ID and one of its `remote_endpoints`. Omit `--wait` to poll once and check `authenticated` before continuing. Device grants only apply to remote tools at `https://modelsell.com`. They are kept separate from your ordinary API key and local stdio MCP. Keep the verification code private.
 

@@ -61,16 +61,12 @@ export async function deviceCommand(command, positional, flags, only, env, io) {
   }
 
   io.timeout = positiveNumber(flags.timeout, command === 'device' && action === 'run' ? 600 : 20, '--timeout') * 1000;
-  const sessionFor = async name => {
-    const { dir } = await profileContext(env, flags.profile);
-    return deviceSession(name, flags, dir, io);
-  };
   if (command === 'auth' && action !== 'permissions') {
     if (action === 'register' && flags.agent) options('agent', 'allow-run', 'name');
     else if (action === 'login' && flags.device) options('device', 'wait');
     else if (action === 'revoke') options();
     else usage();
-    return sessionFor(action);
+    return deviceSession(action, flags, await profileContext(env, flags.profile), io);
   }
 
   let tool, args = {};
@@ -111,7 +107,8 @@ export async function deviceCommand(command, positional, flags, only, env, io) {
       dry_run: !submit, preview_id: flags['preview-id'] };
   } else usage();
 
-  const session = await sessionFor('use');
+  const context = await profileContext(env, flags.profile);
+  const session = await deviceSession('use', flags, context, io);
   const submitting = tool === 'run_model' && !args.dry_run;
   if ((submitting || tool === 'get_task' || tool === 'receipt') && session.scope !== paid) throw new Error('This device grant is read-only.');
   try {
@@ -120,7 +117,7 @@ export async function deviceCommand(command, positional, flags, only, env, io) {
     return result;
   } catch (error) {
     if (!submitting) throw error;
-    throw new APIError('Submission unconfirmed. Run modelsell receipt with the submission_id from the preview. Do not resubmit.', {
+    throw new APIError(`Submission unconfirmed. Run modelsell receipt SUBMISSION_ID --profile ${context.profile} using the submission_id from the preview. Do not resubmit.`, {
       code: 'submission_unconfirmed', retryable: false
     });
   }

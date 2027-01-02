@@ -58,13 +58,14 @@ async function fixture(t) {
     }
     assert.equal(actions.length, 0);
   });
-  return { run, file, calls, actions, delays, login, dir, tick: ms => { clock += ms; } };
+  return { run, file, calls, actions, delays, login, dir, env, tick: ms => { clock += ms; } };
 }
 
 test('read-only authorization is resumable, honors polling backoff and never exposes device or bearer credentials', async t => {
   const { run, actions, file, calls, delays, dir } = await fixture(t);
   actions.push(start, error('authorization_pending'), error('slow_down'), grant);
   const first = await run('auth', 'register', '--agent', '--name', '小助手');
+  assert.equal(first.next, 'modelsell auth login --device --wait --profile default');
   assert.equal(first.user_code, start.user_code);
   assert.equal(first.authenticated, false);
   assert.equal(first.verification_uri, start.verification_uri);
@@ -128,6 +129,7 @@ test('paid grant supports model queries and requires explicit preview confirmati
   const preview = await run('device', 'preview', ...runArgs);
   const result = await run('device', 'run', ...approved);
   assert.equal(result.error.code, 'submission_unconfirmed');
+  assert.match(result.error.message, /modelsell receipt SUBMISSION_ID --profile default/);
   assert.equal(result.error.retryable, false);
   assert.equal(calls.length, 7);
   assert.deepEqual(JSON.parse(calls.at(-1).body).params.arguments, { model: 'demo', endpoint: 'openai-response',
@@ -181,6 +183,46 @@ test('verification origin, profile and RPC responses remain isolated, offline sa
   tick(3600000);
   assert.equal((await run('budget', '--profile', 'alice')).error.code, 'expired_token');
   assert.equal(calls.length, 5);
+});
+
+test('device follow-ups pin the resolved profile even after switching accounts', async t => {
+  const { run, env, actions, calls, file, login } = await fixture(t);
+  await login();
+  const original = await readFile(file, 'utf8');
+  env.MODELSELL_PROFILE = 'Default';
+  actions.push(start);
+  const pending = await run('auth', 'register', '--agent', '--profile', 'Robot_1');
+  const next = 'modelsell auth login --device --wait --profile robot_1';
+  assert.equal(pending.next, next);
+  env.MODELSELL_PROFILE = 'ROBOT_1';
+  assert.equal((await run('auth', 'login', '--device')).next, next);
+  assert.ok((await run('budget')).error.message.includes(next));
+  const conflict = await run('auth', 'register', '--agent', '--name', 'Another');
+  const discard = 'modelsell auth revoke --profile robot_1';
+  assert.ok(conflict.error.message.includes(discard));
+
+  // The active selection may change between receiving and running a hint.
+  delete env.MODELSELL_PROFILE;
+  const resume = command => run(...command.split(' ').slice(1));
+  assert.equal((await resume(discard)).status, 'pending_discarded_locally');
+  assert.equal(calls.length, 3);
+  assert.equal(await readFile(file, 'utf8'), original);
+  actions.push(start);
+  await run('auth', 'register', '--agent', '--profile', 'robot_1');
+  assert.equal((await run('profile', 'use', 'robot_1')).active, 'robot_1');
+  const selected = await run('auth', 'login', '--device');
+  assert.equal(selected.next, next);
+  assert.equal((await run('profile', 'use', 'default')).active, 'default');
+  actions.push({ ...grant, client_id: 'ms_device_robot' });
+  assert.equal((await resume(selected.next)).status, 'authorized');
+  assert.ok((await run('auth', 'register', '--agent', '--profile', 'robot_1')).error.message.includes(discard));
+  actions.push(new Response(null));
+  assert.equal((await resume(discard)).status, 'revoked');
+  assert.equal(new URLSearchParams(calls.at(-1).body).get('client_id'), 'ms_device_robot');
+  const missing = (await run('budget', '--profile', 'missing')).error.message;
+  assert.match(missing, /auth register --agent --profile missing/);
+  assert.match(missing, /auth login --device --wait --profile missing/);
+  assert.equal(await readFile(file, 'utf8'), original);
 });
 
 test('profiles expose local device state only, including named profiles without API keys', async t => {

@@ -60,10 +60,10 @@ async function post(io, route, data, token) {
   }
 }
 
-function publicPending(state, now) {
+function publicPending(state, now, next) {
   return { status: 'pending_claim', authenticated: false, scope_requested: state.scope,
     verification_uri: state.uri, user_code: state.user, expires_in: Math.ceil((state.expires - now()) / 1000),
-    interval: state.interval, next: 'modelsell auth login --device --wait' };
+    interval: state.interval, next };
 }
 
 function checked(state) {
@@ -90,8 +90,12 @@ async function revoke(io, state) {
   await post(io, auth + '/revoke', form);
 }
 
-export async function deviceSession(action, flags, dir, io) {
+export async function deviceSession(action, flags, { dir, profile }, io) {
   const file = path.join(dir, 'device.json');
+  // Use the same validated profile as the state file, even if the active
+  // profile or MODELSELL_PROFILE changes before the next command.
+  const loginCommand = 'modelsell auth login --device --wait --profile ' + profile;
+  const revokeCommand = 'modelsell auth revoke --profile ' + profile;
   const now = io.now ?? Date.now;
   let raw = await readConfig(file), state;
   if (raw !== undefined) {
@@ -117,7 +121,7 @@ export async function deviceSession(action, flags, dir, io) {
     await save(undefined);
     if (action !== 'register') throw expired();
   }
-  if (action === 'register' && state?.access) throw new Error('Revoke the current device grant before registering another.');
+  if (action === 'register' && state?.access) throw new Error(`Revoke the current device grant with ${revokeCommand} before registering another.`);
   if (!state && (action === 'register' || action === 'login')) {
     const name = flags.name ?? 'ModelSell CLI';
     if (Buffer.byteLength(name.trim()) > 40 || !/^[\p{L}\p{N}][\p{L}\p{N} ._+-]*$/u.test(name.trim())) {
@@ -132,12 +136,12 @@ export async function deviceSession(action, flags, dir, io) {
     if (!checked(pending)) throw invalid();
     await save(pending);
   }
-  if (!state) throw new Error('Use modelsell auth register --agent and modelsell auth login --device first.');
+  if (!state) throw new Error(`Use modelsell auth register --agent --profile ${profile} and ${loginCommand} first.`);
   if (action === 'register') {
     if (state.scope !== (flags['allow-run'] ? paid : read) || state.name !== (flags.name ?? 'ModelSell CLI').trim()) {
-      throw new Error('A different device request is pending. Discard it with modelsell auth revoke before registering another.');
+      throw new Error(`A different device request is pending. Discard it with ${revokeCommand} before registering another.`);
     }
-    return publicPending(state, now);
+    return publicPending(state, now, loginCommand);
   }
   if (action === 'login') {
     if (state.device && flags.wait) io.progress('Open ' + state.uri + ' and confirm code ' + state.user + ' only for your own request.');
@@ -145,7 +149,7 @@ export async function deviceSession(action, flags, dir, io) {
       if (state.expires <= now()) { await save(undefined); throw expired(); }
       const delay = Math.min(state.next, state.expires) - now();
       if (delay > 0) {
-        if (!flags.wait) return publicPending(state, now);
+        if (!flags.wait) return publicPending(state, now, loginCommand);
         await (io.sleep || sleep)(delay, undefined, { signal: io.signal });
         continue;
       }
@@ -155,7 +159,7 @@ export async function deviceSession(action, flags, dir, io) {
       if (result?.error === 'slow_down' || result?.error === 'authorization_pending') {
         const interval = state.interval + (result.error === 'slow_down' ? 5 : 0);
         await save({ ...state, interval, next: now() + interval * 1000 });
-        if (!flags.wait) return publicPending(state, now);
+        if (!flags.wait) return publicPending(state, now, loginCommand);
         continue;
       }
       if (result?.error === 'access_denied' || result?.error === 'expired_token') {
@@ -176,7 +180,7 @@ export async function deviceSession(action, flags, dir, io) {
     }
     return { status: 'authorized', authenticated: true, scope: state.scope, expires_at: Math.floor(state.expires / 1000) };
   }
-  if (!state.access) throw new Error('Authorization pending. Run modelsell auth login --device --wait.');
+  if (!state.access) throw new Error(`Authorization pending. Run ${loginCommand}.`);
   return state;
 }
 
